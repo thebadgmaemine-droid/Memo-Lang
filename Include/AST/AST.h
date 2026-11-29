@@ -13,6 +13,7 @@
 
 #include "Source/SourceLocation.h"
 #include "Support/Compiler.h"
+#include "Typecontext.h"
 
 //  Private data members are named [name]_
 //  Nodes are move-only. Use clone() for deep copies.
@@ -42,7 +43,6 @@ class FloatLiteral;
 class StringLiteral;
 class InterpolatedString;
 class BooleanLiteral;
-class NoneLiteral;
 class UnaryExpr;
 class BinaryExpr;
 class CallExpr;
@@ -72,7 +72,6 @@ enum class NodeKind {
   StringLiteral,
   InterpolatedString,
   BooleanLiteral,
-  NoneLiteral,
   UnaryExpr,
   BinaryExpr,
   CallExpr,
@@ -97,6 +96,7 @@ enum class NodeKind {
 
   // Type expressions
   TypeExpr,
+  NoneExpr,
 };
 
 enum class BinaryOp {
@@ -232,7 +232,6 @@ public:
   virtual void visit(const StringLiteral &) = 0;
   virtual void visit(const InterpolatedString &) = 0;
   virtual void visit(const BooleanLiteral &) = 0;
-  virtual void visit(const NoneLiteral &) = 0;
   virtual void visit(const UnaryExpr &) = 0;
   virtual void visit(const BinaryExpr &) = 0;
   virtual void visit(const CallExpr &) = 0;
@@ -248,6 +247,7 @@ public:
   virtual void visit(const BreakStmt &) = 0;
   virtual void visit(const ForStmt &) = 0;
   virtual void visit(const CaseStmt &) = 0;
+  virtual void visit(const NoneLiteral &) = 0;
   enum class State { // State is along with visitors, then revisited in analysis
                      // for consume flags
     Live,
@@ -415,7 +415,11 @@ private:
 // ---------------------------------------------------------------------------
 // Literals
 // ---------------------------------------------------------------------------
-
+class NoneLiteral final : public Expr {
+  public:
+  NoneLiteral() : Expr(NodeKind::NoneExpr) {}
+  void accept(Visitor& v) const override { v.visit(*this); }
+};
 
 class IntegerLiteral final : public Expr {
 public:
@@ -529,20 +533,6 @@ public:
 
 private:
   bool value_;
-};
-
-// `none`: the null pointer. Its type converts to any pointer type
-// (TypeContext::noneType); following it is a run-time error. 2026-11-29.
-class NoneLiteral final : public Expr {
-public:
-  NoneLiteral() : Expr(NodeKind::NoneLiteral) {}
-
-  [[nodiscard]] std::unique_ptr<Expr> clone() const override {
-    auto c = std::make_unique<NoneLiteral>();
-    c->setRange(range());
-    return c;
-  }
-  void accept(Visitor &v) const override { v.visit(*this); }
 };
 
 
