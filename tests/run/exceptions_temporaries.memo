@@ -1,0 +1,17 @@
+# Matrices an expression holds while a call in it throws: the left side of
+# '@', an earlier argument, the current value in '+='. Nothing may leak.
+# expect-result: 4
+
+extern def identity_matrix(int n) -> matrix<float>;
+extern def matrix_sum(matrix<float> m) -> float;
+def boom() -> matrix<float> { throw "boom"; }
+def two(matrix<float> a, matrix<float> b) -> float { return matrix_sum(a @ b); }
+def main() -> int {
+    int score = 0;
+    matrix<float> a = identity_matrix(2);
+    try { matrix<float> r = copy(a) @ boom(); } catch e { score++; }
+    try { float s = two(copy(a), boom()); } catch e { score++; }
+    try { a += boom(); } catch e { score++; }
+    try { float t = matrix_sum(copy(a) @ copy(a) @ boom()); } catch e { score++; }
+    return score;
+}

@@ -88,6 +88,7 @@ private:
   std::unique_ptr<Statement> parseWhile();
   std::unique_ptr<Statement> parseCase();
   std::unique_ptr<Statement> parseFor();
+  std::unique_ptr<Statement> parseTry();
   std::unique_ptr<Statement> parseExprOrAssign();
 
 

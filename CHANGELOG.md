@@ -5,6 +5,31 @@ All notable changes to MemoLang. Versions follow `project(VERSION ...)` in
 
 ## [Unreleased]
 
+### Added (2026-11-29, later)
+- `try { } catch e { }` / `catch { }` and `throw message;` (a str). In the
+  interpreter a C++ exception that releases every scope it leaves; in
+  compiled code a pending-exception flag checked after each call to a
+  MemoLang function (`memolang_rt_throw`, `_pending`, `_take_exception`,
+  `_check_uncaught`), with cleanups for scopes and for matrices that
+  half-done expressions hold. Uncaught: "uncaught exception: <message>".
+  Built-in run-time errors are not catchable.
+- Static locals: `static` inside a function is one variable for every call,
+  initialized on first use; its address may leave the function, a static
+  matrix is never consumed and is freed at the end.
+- Escape checks across calls: function summaries of kept / returned pointer
+  parameters (worked out after the whole module), and `*pp = &x` where `pp`
+  may lead outside the function.
+- Tests: `ast/exceptions`, `errors/exceptions`, `check/exceptions`,
+  `check/exceptions_consume`, `check/pointer_escapes_calls`,
+  `check/static_locals`, `run/exceptions`, `run/exceptions_temporaries`,
+  `run/exception_uncaught`, `run/static_locals`; `run/pointer_dangling`
+  removed (now a compile error).
+
+### Fixed (2026-11-29, later)
+- Build broken by 2907f3c ("Nullptr"): `NoneLiteral` restored as an
+  expression node kind with a forward declaration and `clone()`.
+- The interpreter now releases a call's frame when an exception leaves it.
+
 ### Added (2026-11-29)
 - `for i in range(...)` and `case x { 1, 2 { } else { } }` through every
   stage (sema, destructive analysis, interpreter, codegen). Built-in

@@ -1,0 +1,25 @@
+Module exceptions
+  FunctionDef f(int x) -> int
+    Try
+      If
+        Binary <
+          Name x
+          Integer 0
+        Then
+          Throw
+            InterpolatedString (1 parts)
+              Text "bad "
+              Value
+                Name x
+      Return
+        Name x
+    Catch e
+      Return
+        Integer 0
+  FunctionDef g() -> auto
+    Try
+      ExprStmt
+        Call
+          Name f
+          Integer 1
+    Catch

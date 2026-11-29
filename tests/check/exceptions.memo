@@ -1,0 +1,22 @@
+# try / catch / throw: throw needs a str; the catch variable is a str that
+# exists only in its catch block; a throw ends a path for the missing-return
+# check.
+def ok_throw_path(int x) -> int {
+    if x > 0 { return x; }
+    throw "x must be positive";
+}
+def ok_both_return(int x) -> int {
+    try { return x; } catch e { return 0; }
+}
+def ok_message(int x) {
+    try { throw f"x = {x}"; } catch e { str copy_of = e; }
+}
+def bad(int x) {
+    throw 42;   # expect-error: 11: 'throw' needs a str message, found 'int'
+    throw x > 0;   # expect-error: 11: 'throw' needs a str message, found 'bool'
+    try { } catch e { int n = e; }   # expect-error: 31: cannot initialize 'n' of type 'int' with a value of type 'str'
+    str outside = e;   # expect-error: 19: use of undeclared name 'e'
+}
+def bad_return(int x) -> int {   # expect-error: 1: 'bad_return' must return a value of type 'int' on every path
+    try { return x; } catch e { }
+}

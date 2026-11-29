@@ -238,7 +238,14 @@ bool alwaysReturns(std::span<const std::unique_ptr<Statement>> body) {
   for (const auto &stmt : body) {
     switch (stmt->kind()) {
     case NodeKind::ReturnStmt:
+    case NodeKind::ThrowStmt:
       return true; // Anything after it is never reached.
+    case NodeKind::TryStmt: {
+      const auto &tryStmt = static_cast<const TryStmt &>(*stmt);
+      if (alwaysReturns(tryStmt.tryBody()) && alwaysReturns(tryStmt.catchBody()))
+        return true;
+      break;
+    }
     case NodeKind::IfStmt: {
       const auto &branch = static_cast<const IfStmt &>(*stmt);
       if (alwaysReturns(branch.thenBody()) && alwaysReturns(branch.elseBody()))
@@ -285,6 +292,13 @@ bool breaksOut(std::span<const std::unique_ptr<Statement>> body) {
         return true;
       break;
     }
+    case NodeKind::TryStmt: {
+      // A `break` in either block leaves the enclosing loop.
+      const auto &tryStmt = static_cast<const TryStmt &>(*stmt);
+      if (breaksOut(tryStmt.tryBody()) || breaksOut(tryStmt.catchBody()))
+        return true;
+      break;
+    }
     case NodeKind::CaseStmt: {
       // A `break` in an arm leaves the enclosing loop (a case isn't a loop).
       const auto &caseStmt = static_cast<const CaseStmt &>(*stmt);
@@ -314,6 +328,14 @@ struct SemanticAnalyzer::FunctionInfo {
   std::vector<const Type *> paramTypes;
   const Type *returnType = nullptr; // Auto until inferred.
   State state = State::NotStarted;
+  // Escape summary (2026-11-29), filled by checkEscapes when the body is
+  // done. By parameter index: the function may keep that pointer parameter
+  // after it returns (stores it into a global or static, through a pointer
+  // that leads outside, or passes it to a parameter that is kept), or may
+  // return it. Callers use them: `stash(&x)` is an error if stash keeps p,
+  // and `q = id(&x)` makes q hold &x if id returns p.
+  std::vector<bool> paramKept;
+  std::vector<bool> paramReturned;
 };
 
 // The function whose body is being analyzed (function == nullptr for code
@@ -330,20 +352,35 @@ struct SemanticAnalyzer::FunctionContext {
   // order; "top level" means directly in the function body, not inside an
   // `if`, loop or `case`, so it runs exactly once, in order.
   std::size_t statementIndex = 0;
+  // Pointer assignments, by pointer variable, in source order. A pointer
+  // parameter starts with a "parameter root" assignment (index 0): the
+  // caller's pointer.
   struct PointerAssign {
     std::size_t index;
     bool topLevel;
-    std::vector<std::uint32_t> locals;  // `&x`: x's symbol.
-    std::vector<std::uint32_t> sources; // Another pointer variable.
+    PointerSources sources;
+    std::optional<std::uint32_t> paramRoot;
   };
-  // By pointer variable, in source order.
   std::unordered_map<std::uint32_t, std::vector<PointerAssign>> pointerAssigns;
+  // `*pp = value`: if pp may point to this function's own pointer
+  // variables, they may now hold value.
+  struct DerefAssign {
+    std::optional<std::uint32_t> through; // pp; nothing if not a variable.
+    PointerSources sources;
+  };
+  std::vector<DerefAssign> derefAssigns;
+  // `target` describes the global/static (Store) or the kept parameter
+  // (Argument); `through` is pp for Through.
   struct EscapeCheck {
     std::size_t index;
     bool topLevel;
-    std::uint32_t pointer; // The pointer variable returned or stored.
+    EscapeKind kind;
+    PointerSources sources;
     const Expr *value;
-    std::string global; // Empty: a `return`; else the global stored into.
+    std::string target;
+    std::optional<std::uint32_t> through;
+    const FunctionDef *callee = nullptr; // Argument: the function called...
+    std::size_t param = 0;               // ...and the parameter given to.
   };
   std::vector<EscapeCheck> escapeChecks;
 };
@@ -642,6 +679,8 @@ bool SemanticAnalyzer::analyzeModule(const Module &module) {
   // Pass 2: everything, in order.
   for (const auto &stmt : module.body)
     analyzeStatement(*stmt);
+  // Pass 3: pointer escapes, which need every function's summary.
+  runEscapeChecks();
   return diagnostics_.errorCount() == errorCountAtStart_;
 }
 
@@ -649,6 +688,7 @@ bool SemanticAnalyzer::analyzeFunction(const FunctionDef &function) {
   std::size_t before = diagnostics_.errorCount();
   declareFunctionSignature(function);
   analyzeFunctionBody(function);
+  runEscapeChecks();
   return diagnostics_.errorCount() == before;
 }
 
@@ -721,13 +761,19 @@ void SemanticAnalyzer::analyzeFunctionBody(const FunctionDef &function) {
       SymbolId id = addSymbol(std::move(param));
       declare(params[i].name, id, *params[i].type);
       info.params.push_back(id);
+      // A pointer parameter starts out holding the caller's pointer.
+      if (info.paramTypes[i]->kind() == Type::Kind::Pointer)
+        context.pointerAssigns[id.value].push_back(
+            {0, true, PointerSources{}, id.value});
     }
     if (!function.isExtern())
       analyzeBody(function.body());
   }
   current_ = caller;
   localScopes_ = std::move(callerScopes);
-  checkEscapes(context);
+  // Escapes are checked once every function is done (runEscapeChecks).
+  finishedFunctions_.push_back(
+      std::make_unique<FunctionContext>(std::move(context)));
 
   if (info.returnType->kind() == Type::Kind::Auto) {
     info.returnType =
@@ -836,6 +882,17 @@ bool SemanticAnalyzer::analyzeStatement(const Statement &stmt) {
   case NodeKind::CaseStmt:
     analyzeCase(static_cast<const CaseStmt &>(stmt));
     break;
+  case NodeKind::ThrowStmt: {
+    const Expr &value = static_cast<const ThrowStmt &>(stmt).value();
+    const Type *type = inferExpressionType(value);
+    if (!type->isError() && type->kind() != Type::Kind::Str)
+      error(value, "'throw' needs a str message, found " + typeName(type) +
+                       " (e.g. throw f\"bad value {x}\";)");
+    break;
+  }
+  case NodeKind::TryStmt:
+    analyzeTry(static_cast<const TryStmt &>(stmt));
+    break;
   default:
     break;
   }
@@ -941,6 +998,39 @@ void SemanticAnalyzer::analyzeCase(const CaseStmt &stmt) {
   analyzeBody(stmt.elseBody());
 }
 
+// try { ... } catch e { ... }    (2026-11-29)
+// Each block is its own scope; `e` is a str that exists only in the catch
+// block.
+void SemanticAnalyzer::analyzeTry(const TryStmt &stmt) {
+  {
+    ScopeGuard scope(*this);
+    analyzeBody(stmt.tryBody());
+  }
+  ScopeGuard scope(*this); // Holds the catch variable.
+  if (!stmt.catchVariable().empty()) {
+    Symbol variable;
+    variable.name = stmt.catchVariable();
+    variable.type = types_.strType();
+    variable.kind = Symbol::Kind::Variable;
+    variable.isLocal = true;
+    variable.scopeDepth = static_cast<std::uint32_t>(localScopes_.size());
+    variable.location = stmt.range();
+    SymbolId id = addSymbol(std::move(variable));
+    declare(stmt.catchVariable(), id, stmt);
+    catchVariables_[&stmt] = id;
+  }
+  ScopeGuard body(*this);
+  analyzeBody(stmt.catchBody());
+}
+
+std::optional<SymbolId>
+SemanticAnalyzer::catchVariable(const TryStmt &stmt) const {
+  auto it = catchVariables_.find(&stmt);
+  if (it == catchVariables_.end())
+    return std::nullopt;
+  return it->second;
+}
+
 void SemanticAnalyzer::checkCondition(const Expr &condition,
                                       std::string_view what) {
   const Type *type = inferExpressionType(condition);
@@ -975,14 +1065,29 @@ void SemanticAnalyzer::analyzeDeclareVar(const DeclareVar &decl) {
   symbol.kind = Symbol::Kind::Variable;
   symbol.isLocal = !localScopes_.empty();
   symbol.isConst = decl.isConst();
+  // A module-level `static` is just a global; inside a function it is one
+  // variable for every call.
+  symbol.isStatic = decl.isStatic() && symbol.isLocal;
+  bool isStatic = symbol.isStatic;
   symbol.scopeDepth = static_cast<std::uint32_t>(localScopes_.size());
   symbol.location = decl.range();
   decl.setResolvedType(symbol.type);
   SymbolId id = addSymbol(std::move(symbol));
   declare(decl.name(), id, decl);
   declarations_[&decl] = id;
-  if (decl.init() && decl.resolvedType()->kind() == Type::Kind::Pointer)
-    recordPointerAssign(id.value, *decl.init());
+  if (!decl.init() || decl.resolvedType()->kind() != Type::Kind::Pointer)
+    return;
+  if (isStatic) {
+    // A static outlives the call, like a global.
+    std::string target = "static local " + quoteForMessage(decl.name());
+    if (const Symbol *local = addressedLocal(*decl.init()))
+      error(*decl.init(), target + " can't hold the address of local " +
+                              quoteForMessage(local->name));
+    else
+      recordEscapeCheck(*decl.init(), EscapeKind::Store, target);
+    return;
+  }
+  recordPointerAssign(id.value, *decl.init());
 }
 
 const Type *SemanticAnalyzer::checkLValue(const Expr &target,
@@ -1031,7 +1136,9 @@ const Symbol *SemanticAnalyzer::addressedLocal(const Expr &value) const {
   if (!id)
     return nullptr;
   const Symbol &symbol = symbols_[id->value];
-  return symbol.isLocal || symbol.isParameter ? &symbol : nullptr;
+  // A static local lives as long as the program: its address is safe.
+  return (symbol.isLocal || symbol.isParameter) && !symbol.isStatic ? &symbol
+                                                                    : nullptr;
 }
 
 void SemanticAnalyzer::analyzeAssign(const AssignStmt &assign) {
@@ -1072,127 +1179,332 @@ void SemanticAnalyzer::analyzeAssign(const AssignStmt &assign) {
   // A global outlives every local, so it can't hold a local's address.
   if (target.kind() == NodeKind::NameExpr) {
     auto id = symbolFor(static_cast<const NameExpr &>(target));
-    bool global = id && symbols_[id->value].scopeDepth == 0;
+    // A static local outlives the call just like a global.
+    bool isStatic = id && symbols_[id->value].isStatic;
+    bool global = id && (symbols_[id->value].scopeDepth == 0 || isStatic);
+    std::string targetDesc =
+        (isStatic ? "static local " : "global ") + targetName;
     if (const Symbol *local = addressedLocal(assign.value()); local && global)
-      error(assign.value(), "global " + targetName +
-                                " can't hold the address of local " +
+      error(assign.value(), targetDesc + " can't hold the address of local " +
                                 quoteForMessage(local->name));
     else if (global && current_->function)
-      recordEscapeCheck(assign.value(), targetName); // `g = q`.
+      recordEscapeCheck(assign.value(), EscapeKind::Store, targetDesc); // `g = q`.
     else if (id && assign.op() == AssignOp::Assign &&
              targetType->kind() == Type::Kind::Pointer)
       recordPointerAssign(id->value, assign.value()); // `q = &x`, `q = r`.
+  } else if (assign.op() == AssignOp::Assign &&
+             targetType->kind() == Type::Kind::Pointer &&
+             target.kind() == NodeKind::UnaryExpr) {
+    // `*pp = value`: checkEscapes() works out where pp may point.
+    recordDerefAssign(static_cast<const UnaryExpr &>(target).operand(),
+                      assign.value());
   }
 }
 
 // ---------------------------------------------------------------------------
 // Indirect escapes
 // ---------------------------------------------------------------------------
-namespace {
-// What a pointer value may point to: `&x` gives x (a local or parameter);
-// a pointer variable gives whatever that variable may hold. Anything else
-// (a call, `*pp`, none) is assumed safe: a call can't return a local's
-// address (checked in the callee), and `*pp` isn't followed.
-void pointerSources(const sema::SemanticAnalyzer &sema, const Expr &value,
-                    std::vector<std::uint32_t> &locals,
-                    std::vector<std::uint32_t> &sources) {
-  if (value.kind() == NodeKind::UnaryExpr) {
+// What a pointer value may point to:
+//   &x            x, if it is a (non-static) local or parameter; the address
+//                 of a global or static is "unknown" (safe, but outside).
+//   q             whatever pointer variable q may hold (followed later).
+//   none          nothing.
+//   f(...)        the call: what it returns is worked out from f's summary
+//                 once every function is done; anything else f returns is
+//                 "unknown".
+//   anything else "unknown" (`*pp`, ...).
+SemanticAnalyzer::PointerSources
+SemanticAnalyzer::pointerSources(const Expr &value) const {
+  PointerSources result;
+  switch (value.kind()) {
+  case NodeKind::NoneLiteral:
+    break;
+  case NodeKind::UnaryExpr: {
     const auto &unary = static_cast<const UnaryExpr &>(value);
-    if (unary.op() != UnaryOp::AddressOf ||
-        unary.operand().kind() != NodeKind::NameExpr)
-      return;
-    auto id = sema.symbolFor(static_cast<const NameExpr &>(unary.operand()));
-    if (id && (sema.symbol(*id).isLocal || sema.symbol(*id).isParameter))
-      locals.push_back(id->value);
-    return;
+    std::optional<SymbolId> id;
+    if (unary.op() == UnaryOp::AddressOf &&
+        unary.operand().kind() == NodeKind::NameExpr)
+      id = symbolFor(static_cast<const NameExpr &>(unary.operand()));
+    const Symbol *symbol = id ? &symbols_[id->value] : nullptr;
+    if (symbol && (symbol->isLocal || symbol->isParameter) &&
+        !symbol->isStatic)
+      result.locals.push_back(id->value);
+    else
+      result.unknown = true;
+    break;
   }
-  if (value.kind() == NodeKind::NameExpr) {
-    auto id = sema.symbolFor(static_cast<const NameExpr &>(value));
-    if (id && sema.symbol(*id).type &&
-        sema.symbol(*id).type->kind() == Type::Kind::Pointer)
-      sources.push_back(id->value);
+  case NodeKind::NameExpr: {
+    auto id = symbolFor(static_cast<const NameExpr &>(value));
+    const Symbol *symbol = id ? &symbols_[id->value] : nullptr;
+    if (symbol && symbol->type &&
+        symbol->type->kind() == Type::Kind::Pointer &&
+        (symbol->isLocal || symbol->isParameter) && !symbol->isStatic)
+      result.vars.push_back(id->value);
+    else
+      result.unknown = true; // A global or static pointer.
+    break;
   }
+  case NodeKind::CallExpr:
+    result.unknown = true;
+    result.calls.push_back(static_cast<const CallExpr *>(&value));
+    break;
+  default:
+    result.unknown = true;
+    break;
+  }
+  return result;
 }
-} // namespace
 
 void SemanticAnalyzer::recordPointerAssign(std::uint32_t pointer,
                                            const Expr &value) {
   if (!current_->function)
     return; // Module level: there are no locals to point to.
-  FunctionContext::PointerAssign assign{current_->statementIndex,
-                                        localScopes_.size() == 1, {}, {}};
-  pointerSources(*this, value, assign.locals, assign.sources);
-  current_->pointerAssigns[pointer].push_back(std::move(assign));
+  current_->pointerAssigns[pointer].push_back(
+      {current_->statementIndex, localScopes_.size() == 1,
+       pointerSources(value), std::nullopt});
 }
 
-void SemanticAnalyzer::recordEscapeCheck(const Expr &value,
-                                         std::string global) {
-  if (value.kind() != NodeKind::NameExpr)
-    return; // `&x` is reported directly; other values can't hold a local.
-  auto id = symbolFor(static_cast<const NameExpr &>(value));
-  if (!id || !symbols_[id->value].type ||
-      symbols_[id->value].type->kind() != Type::Kind::Pointer)
+void SemanticAnalyzer::recordDerefAssign(const Expr &through,
+                                         const Expr &value) {
+  if (!current_->function)
     return;
+  std::optional<std::uint32_t> pointer;
+  if (through.kind() == NodeKind::NameExpr)
+    if (auto id = symbolFor(static_cast<const NameExpr &>(through)))
+      pointer = id->value;
+  PointerSources sources = pointerSources(value);
+  current_->derefAssigns.push_back({pointer, sources});
   current_->escapeChecks.push_back({current_->statementIndex,
-                                    localScopes_.size() == 1, id->value,
-                                    &value, std::move(global)});
+                                    localScopes_.size() == 1,
+                                    EscapeKind::Through, std::move(sources),
+                                    &value, {}, pointer});
 }
 
-// Runs when the function's body is done, so a loop that assigns a pointer
-// after reading it (the next iteration sees the new value) is covered.
-// For a check at the top level of the function, the last top-level
-// assignment before it replaces everything earlier, and nothing after it
-// counts: `q = &x; q = &g; return q;` is fine. Inside an `if` or a loop
-// every assignment counts. Pointers copied from other pointers (`q = r`)
-// count all of r's assignments. One error per returned/stored pointer.
-void SemanticAnalyzer::checkEscapes(FunctionContext &context) {
-  if (context.escapeChecks.empty())
+void SemanticAnalyzer::recordEscapeCheck(const Expr &value, EscapeKind kind,
+                                         std::string target,
+                                         const FunctionDef *callee,
+                                         std::size_t param) {
+  if (!current_->function)
     return;
-  std::unordered_set<std::uint32_t> visited;
-  std::vector<std::uint32_t> found;
-  // Everything `pointer` may hold; with `before`, as of a top-level
-  // statement with that index.
-  std::function<void(std::uint32_t, std::optional<std::size_t>)> collect =
-      [&](std::uint32_t pointer, std::optional<std::size_t> before) {
-        if (!visited.insert(pointer).second)
-          return;
-        auto it = context.pointerAssigns.find(pointer);
-        if (it == context.pointerAssigns.end())
-          return;
-        const auto &assigns = it->second;
-        std::size_t from = 0;
-        if (before)
-          for (std::size_t i = 0; i < assigns.size(); ++i)
-            if (assigns[i].topLevel && assigns[i].index < *before)
-              from = i;
-        for (std::size_t i = from; i < assigns.size(); ++i) {
-          if (before && assigns[i].index >= *before)
-            continue; // Runs after the check.
-          found.insert(found.end(), assigns[i].locals.begin(),
-                       assigns[i].locals.end());
-          for (std::uint32_t source : assigns[i].sources)
-            collect(source, std::nullopt);
+  current_->escapeChecks.push_back(
+      {current_->statementIndex, localScopes_.size() == 1, kind,
+       pointerSources(value), &value, std::move(target), std::nullopt, callee,
+       param});
+}
+
+// One round over a finished function (see runEscapeChecks):
+//   - For a check at the top level of the function, the last top-level
+//     assignment before it replaces everything earlier, and nothing after
+//     it counts: `q = &x; q = &g; return q;` is fine. Inside an `if` or a
+//     loop every assignment counts (a later loop iteration sees it). A
+//     copied pointer (`q = r`) counts all of r's assignments.
+//   - `*pp = v` stores into whatever pp points to. If that is only this
+//     function's own pointer variables, they may now hold v. If pp may lead
+//     outside (a parameter, a global, anything not followed), v must not
+//     hold a local's address.
+//   - A call's result holds what the callee returns of its arguments (its
+//     summary's paramReturned).
+//   - Pointer parameters are followed too: one that may be returned, or
+//     kept (stored outside, passed to a kept parameter), goes into the
+//     summary for the callers.
+bool SemanticAnalyzer::checkEscapes(FunctionContext &context, bool report) {
+  FunctionInfo &info = *context.info;
+  std::vector<bool> kept(info.params.size(), false);
+  std::vector<bool> returned(info.params.size(), false);
+
+  struct Found {
+    std::vector<std::uint32_t> locals; // Addresses of these locals.
+    std::vector<std::uint32_t> params; // The caller's pointer in these.
+    bool unknown = false;
+  };
+  struct Visited {
+    std::unordered_set<std::uint32_t> vars;
+    std::unordered_set<const CallExpr *> calls;
+  };
+  std::function<void(std::uint32_t, std::optional<std::size_t>, Found &,
+                     Visited &)>
+      collect;
+  // Adds what `sources` may point to.
+  std::function<void(const PointerSources &, Found &, Visited &)> add =
+      [&](const PointerSources &sources, Found &found, Visited &visited) {
+        found.locals.insert(found.locals.end(), sources.locals.begin(),
+                            sources.locals.end());
+        found.unknown = found.unknown || sources.unknown;
+        for (std::uint32_t var : sources.vars)
+          collect(var, std::nullopt, found, visited);
+        for (const CallExpr *call : sources.calls) {
+          if (!visited.calls.insert(call).second)
+            continue;
+          auto args = callArgs_.find(call);
+          if (args == callArgs_.end() ||
+              call->callee().kind() != NodeKind::NameExpr)
+            continue;
+          auto id = symbolFor(static_cast<const NameExpr &>(call->callee()));
+          if (!id || !symbols_[id->value].function)
+            continue;
+          auto callee = functions_.find(symbols_[id->value].function);
+          if (callee == functions_.end())
+            continue;
+          const std::vector<bool> &calleeReturns =
+              callee->second->paramReturned;
+          for (std::size_t p = 0;
+               p < calleeReturns.size() && p < args->second.size(); ++p)
+            if (calleeReturns[p] && args->second[p])
+              add(pointerSources(*args->second[p]), found, visited);
         }
       };
+  // What `pp` may point to, for `*pp = ...`. Memoized; a pointer met again
+  // while its own targets are being worked out counts as pointing nowhere.
+  std::unordered_map<std::uint32_t, Found> targets;
+  std::unordered_set<std::uint32_t> inProgress;
+  auto targetsOf = [&](std::uint32_t pointer) -> const Found & {
+    if (auto it = targets.find(pointer); it != targets.end())
+      return it->second;
+    static const Found nothing;
+    if (!inProgress.insert(pointer).second)
+      return nothing;
+    Found found;
+    Visited visited;
+    collect(pointer, std::nullopt, found, visited);
+    inProgress.erase(pointer);
+    return targets[pointer] = std::move(found);
+  };
+  // Everything `pointer` may hold; with `before`, as of a top-level
+  // statement with that index.
+  collect = [&](std::uint32_t pointer, std::optional<std::size_t> before,
+                Found &found, Visited &visited) {
+    if (!visited.vars.insert(pointer).second)
+      return;
+    if (auto it = context.pointerAssigns.find(pointer);
+        it != context.pointerAssigns.end()) {
+      const auto &assigns = it->second;
+      std::size_t from = 0;
+      if (before)
+        for (std::size_t i = 0; i < assigns.size(); ++i)
+          if (assigns[i].topLevel && assigns[i].index < *before)
+            from = i;
+      for (std::size_t i = from; i < assigns.size(); ++i) {
+        if (before && assigns[i].index >= *before)
+          continue; // Runs after the check.
+        if (assigns[i].paramRoot)
+          found.params.push_back(*assigns[i].paramRoot);
+        add(assigns[i].sources, found, visited);
+      }
+    }
+    // Stores through pointers that may lead to this variable.
+    for (const auto &store : context.derefAssigns) {
+      if (!store.through || *store.through == pointer)
+        continue;
+      const Found &where = targetsOf(*store.through);
+      if (std::find(where.locals.begin(), where.locals.end(), pointer) !=
+          where.locals.end())
+        add(store.sources, found, visited);
+    }
+  };
+  auto paramIndex = [&](std::uint32_t symbol) -> std::optional<std::size_t> {
+    for (std::size_t i = 0; i < info.params.size(); ++i)
+      if (info.params[i].value == symbol)
+        return i;
+    return std::nullopt;
+  };
+
   std::string function = quoteForMessage(context.function->name());
   for (const auto &check : context.escapeChecks) {
-    visited.clear();
-    found.clear();
-    collect(check.pointer, check.topLevel
-                               ? std::optional<std::size_t>(check.index)
-                               : std::nullopt);
-    if (found.empty())
+    if (check.kind == EscapeKind::Through && check.through) {
+      // A store through a pointer that stays inside this function only
+      // changes this function's pointer variables (followed by collect).
+      const Found &where = targetsOf(*check.through);
+      if (!where.unknown && where.params.empty())
+        continue;
+    }
+    if (check.kind == EscapeKind::Argument) {
+      // Only a parameter the callee keeps.
+      auto callee = functions_.find(check.callee);
+      if (callee == functions_.end() ||
+          check.param >= callee->second->paramKept.size() ||
+          !callee->second->paramKept[check.param])
+        continue;
+    }
+    Found found;
+    Visited visited;
+    PointerSources direct = check.sources;
+    direct.vars.clear();
+    add(direct, found, visited);
+    for (std::uint32_t var : check.sources.vars)
+      collect(var, check.topLevel ? std::optional<std::size_t>(check.index)
+                                  : std::nullopt,
+              found, visited);
+    for (std::uint32_t param : found.params)
+      if (auto index = paramIndex(param))
+        (check.kind == EscapeKind::Return ? returned : kept)[*index] = true;
+    if (!report || found.locals.empty())
       continue;
-    std::string pointer = quoteForMessage(symbols_[check.pointer].name);
-    std::string local = quoteForMessage(symbols_[found.front()].name);
-    if (check.global.empty())
-      error(*check.value, "returning " + pointer + ", which may hold the "
-                          "address of local " + local + ", from " + function);
-    else
-      error(*check.value, "global " + check.global +
+
+    std::string local = quoteForMessage(symbols_[found.locals.front()].name);
+    // "('q' may hold it)" when the value is a variable, not `&x` itself.
+    std::string valueName =
+        check.value->kind() == NodeKind::NameExpr
+            ? quoteForMessage(
+                  static_cast<const NameExpr &>(*check.value).name())
+            : std::string();
+    std::string via;
+    if (!valueName.empty())
+      via = " (" + valueName + " may hold it)";
+    else if (check.value->kind() != NodeKind::UnaryExpr)
+      via = " (this value may hold it)";
+    switch (check.kind) {
+    case EscapeKind::Return:
+      if (!valueName.empty())
+        error(*check.value, "returning " + valueName +
+                                ", which may hold the address of local " +
+                                local + ", from " + function);
+      else
+        error(*check.value, "returning a pointer that may hold the address "
+                            "of local " + local + " from " + function);
+      break;
+    case EscapeKind::Store:
+      error(*check.value, check.target + // "global 'g'" / "static local 's'"
                               " can't hold the address of local " + local +
-                              " (" + pointer + " may hold it)");
+                              via);
+      break;
+    case EscapeKind::Argument:
+      error(*check.value, check.target + ", so it can't be given the "
+                                         "address of local " + local + via);
+      break;
+    case EscapeKind::Through: {
+      std::string pp =
+          check.through ? quoteForMessage(symbols_[*check.through].name)
+                        : std::string("this pointer");
+      error(*check.value, "storing the address of local " + local +
+                              " through " + pp +
+                              ", which may point outside " + function + via);
+      break;
+    }
+    }
   }
+  bool changed = kept != info.paramKept || returned != info.paramReturned;
+  info.paramKept = std::move(kept);
+  info.paramReturned = std::move(returned);
+  return changed;
+}
+
+// Summaries depend on each other (a function keeps a parameter if it passes
+// it to a kept parameter; a call returns what the callee's summary says), so
+// they are worked out in rounds until nothing changes, which also covers
+// recursion. Summaries only ever grow, so this ends. Then one more round
+// reports the escapes.
+void SemanticAnalyzer::runEscapeChecks() {
+  constexpr int kMaxRounds = 64;
+  for (int round = 0; round < kMaxRounds; ++round) {
+    bool changed = false;
+    for (auto &context : finishedFunctions_)
+      changed = checkEscapes(*context, /*report=*/false) || changed;
+    if (!changed)
+      break;
+  }
+  for (auto &context : finishedFunctions_)
+    checkEscapes(*context, /*report=*/true);
+  finishedFunctions_.clear();
 }
 
 void SemanticAnalyzer::analyzeReturn(const ReturnStmt &ret) {
@@ -1211,7 +1523,7 @@ void SemanticAnalyzer::analyzeReturn(const ReturnStmt &ret) {
                               quoteForMessage(local->name) + " from " +
                               function);
     else
-      recordEscapeCheck(*ret.value(), {}); // `return q;` (checkEscapes).
+      recordEscapeCheck(*ret.value(), EscapeKind::Return, {}); // checkEscapes()
   }
   if (declared->kind() == Type::Kind::Auto) {
     const Type *type = value ? value : types_.voidType();
@@ -1687,6 +1999,23 @@ const Type *SemanticAnalyzer::inferCall(const CallExpr &call) {
                      quotedName + " has type " + typeName(info.paramTypes[p]) +
                      ", " + *overflow);
   }
+  // For the escape checks: the arguments by parameter, and a check for each
+  // pointer given to a parameter (it matters if the callee keeps it, which
+  // is known once every function is done).
+  std::vector<const Expr *> byParam(params.size(), nullptr);
+  for (std::size_t p = 0; p < params.size(); ++p) {
+    if (argForParam[p] == -1)
+      continue;
+    byParam[p] = args[static_cast<std::size_t>(argForParam[p])].get();
+    if (!function.isExtern() &&
+        info.paramTypes[p]->kind() == Type::Kind::Pointer)
+      recordEscapeCheck(*byParam[p], EscapeKind::Argument,
+                        quotedName + " keeps its parameter " +
+                            quoteForMessage(params[p].name) +
+                            " after it returns",
+                        &function, p);
+  }
+  callArgs_[&call] = std::move(byParam);
   return functionReturnType(function, call);
 }
 

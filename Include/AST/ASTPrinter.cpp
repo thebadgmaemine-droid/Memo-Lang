@@ -345,6 +345,19 @@ public:
     }
     --depth_;
   }
+  void visit(const ThrowStmt &n) override {
+    indent() << "Throw\n";
+    child(n.value());
+  }
+  void visit(const TryStmt &n) override {
+    indent() << "Try\n";
+    printBody(n.tryBody());
+    indent() << "Catch";
+    if (!n.catchVariable().empty())
+      out_ << ' ' << n.catchVariable();
+    out_ << '\n';
+    printBody(n.catchBody());
+  }
 
 private:
   std::ostream &indent() {

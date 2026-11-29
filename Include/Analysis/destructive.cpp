@@ -196,6 +196,15 @@ void Destructive::analyzeStatement(const Statement &stmt, Flow &flow) {
   case NodeKind::CaseStmt:
     analyzeCase(static_cast<const CaseStmt &>(stmt), flow);
     break;
+  case NodeKind::ThrowStmt:
+    evaluate(static_cast<const ThrowStmt &>(stmt).value(), flow);
+    if (!throwFlows_.empty())
+      throwFlows_.back().push_back(flow); // The catch block starts here.
+    flow.reachable = false;
+    break;
+  case NodeKind::TryStmt:
+    analyzeTry(static_cast<const TryStmt &>(stmt), flow);
+    break;
   case NodeKind::BreakStmt:
     if (!breakFlows_.empty())
       breakFlows_.back().push_back(flow);
@@ -204,6 +213,21 @@ void Destructive::analyzeStatement(const Statement &stmt, Flow &flow) {
   default:
     break; // Nested functions are rejected by semantic analysis.
   }
+}
+
+void Destructive::analyzeTry(const TryStmt &stmt, Flow &flow) {
+  throwFlows_.emplace_back();
+  Flow tryFlow = flow;
+  analyzeBody(stmt.tryBody(), tryFlow);
+  std::vector<Flow> throws = std::move(throwFlows_.back());
+  throwFlows_.pop_back();
+  // Nothing in the try block can throw: the catch block never runs.
+  Flow catchFlow;
+  catchFlow.reachable = false;
+  for (const Flow &atThrow : throws)
+    catchFlow = merge(catchFlow, atThrow);
+  analyzeBody(stmt.catchBody(), catchFlow);
+  flow = merge(tryFlow, catchFlow);
 }
 
 void Destructive::analyzeCase(const CaseStmt &stmt, Flow &flow) {
@@ -285,8 +309,9 @@ Destructive::trackedSymbol(const Expr &expr) const {
       symbol.kind != sema::Symbol::Kind::Parameter)
     return std::nullopt;
   // A pointer may still read it, so it is never consumed: it keeps its
-  // matrix until its scope ends, as in baseline mode.
-  if (symbol.addressTaken)
+  // matrix until its scope ends, as in baseline mode. A static local is kept
+  // the same way: the next call still expects its matrix (2026-11-29).
+  if (symbol.addressTaken || symbol.isStatic)
     return std::nullopt;
   return id->value;
 }
@@ -295,7 +320,8 @@ bool Destructive::isAddressTaken(const Expr &expr) const {
   if (expr.kind() != NodeKind::NameExpr)
     return false;
   auto id = sema_.symbolFor(static_cast<const NameExpr &>(expr));
-  return id && sema_.symbol(*id).addressTaken;
+  // Static locals too: both keep their matrix instead of being consumed.
+  return id && (sema_.symbol(*id).addressTaken || sema_.symbol(*id).isStatic);
 }
 
 void Destructive::evaluate(const Expr &expr, Flow &flow) {
@@ -334,15 +360,22 @@ void Destructive::evaluate(const Expr &expr, Flow &flow) {
   case NodeKind::CallExpr: {
     const auto &call = static_cast<const CallExpr &>(expr);
     bool isCopy = false;
+    bool mayThrow = false; // A MemoLang function (not extern, not built in).
     if (call.callee().kind() == NodeKind::NameExpr)
       if (auto id = sema_.symbolFor(
-              static_cast<const NameExpr &>(call.callee())))
-        isCopy = sema_.symbol(*id).kind == sema::Symbol::Kind::Builtin;
+              static_cast<const NameExpr &>(call.callee()))) {
+        const sema::Symbol &symbol = sema_.symbol(*id);
+        isCopy = symbol.kind == sema::Symbol::Kind::Builtin;
+        mayThrow = symbol.function && !symbol.function->isExtern();
+      }
     for (const auto &arg : call.args()) {
       evaluate(*arg, flow);
       if (!isCopy) // copy(m) reads m; every other call takes ownership.
         consume(*arg, call, flow);
     }
+    // The callee may throw once it has its arguments.
+    if (mayThrow && !throwFlows_.empty())
+      throwFlows_.back().push_back(flow);
     break;
   }
   case NodeKind::CastExpr:

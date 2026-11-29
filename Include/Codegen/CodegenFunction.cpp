@@ -372,6 +372,12 @@ void CodegenFunction::emitStatement(const Statement &stmt) {
   case NodeKind::CaseStmt:
     emitCase(static_cast<const CaseStmt &>(stmt));
     break;
+  case NodeKind::ThrowStmt:
+    emitThrow(static_cast<const ThrowStmt &>(stmt));
+    break;
+  case NodeKind::TryStmt:
+    emitTry(static_cast<const TryStmt &>(stmt));
+    break;
   case NodeKind::FunctionDef:
     cgm_.error(stmt.range(), "code generation doesn't support functions "
                              "defined inside other code");
@@ -389,6 +395,29 @@ void CodegenFunction::emitDeclareVar(const DeclareVar &decl) {
     return;
   }
   const Type *type = decl.resolvedType();
+  if (cgm_.getSema().symbol(*id).isStatic) {
+    // A static local: initialized the first time this runs, then kept in a
+    // module global for every later call (Interpreter: `statics_`).
+    auto slot = cgm_.staticLocal(id->value, type, decl.name());
+    llvm::LLVMContext &context = cgm_.getLLVMContext();
+    auto *initBlock =
+        llvm::BasicBlock::Create(context, "static.init", function_);
+    auto *done = llvm::BasicBlock::Create(context, "static.done", function_);
+    builder_.CreateCondBr(
+        builder_.CreateLoad(builder_.getInt1Ty(), slot.initialized), done,
+        initBlock);
+    builder_.SetInsertPoint(initBlock);
+    builder_.CreateStore(builder_.getTrue(), slot.initialized);
+    llvm::Value *initial =
+        decl.init() ? convert(emitExpr(*decl.init()),
+                              decl.init()->resolvedType(), type)
+                    : defaultValue(type);
+    if (initial)
+      builder_.CreateStore(initial, slot.value);
+    builder_.CreateBr(done);
+    builder_.SetInsertPoint(done);
+    return;
+  }
   llvm::Value *value =
       decl.init() ? convert(emitExpr(*decl.init()),
                             decl.init()->resolvedType(), type)
@@ -419,7 +448,11 @@ void CodegenFunction::emitAssign(const AssignStmt &assign) {
         builder_.CreateLoad(cgm_.lowerType(slot.type), slot.address, "current");
     if (isMatrix(slot.type))
       retain(current);
+    if (isMatrix(slot.type))
+      liveTemps_.push_back(current); // Held while the right side runs.
     llvm::Value *rhs = emitExpr(valueExpr);
+    if (isMatrix(slot.type))
+      liveTemps_.pop_back();
     BinaryOp op = BinaryOp::Add;
     switch (assign.op()) {
     case AssignOp::Sub: op = BinaryOp::Sub; break;
@@ -873,7 +906,13 @@ llvm::Value *CodegenFunction::emitBinary(const BinaryExpr &binary) {
       acc = emitInRange(acc, accType, node.rhs(),
                         node.op() == BinaryOp::NotIn);
     } else {
+      // A matrix on the left is held while the right side runs.
+      bool held = isMatrix(accType) && acc;
+      if (held)
+        liveTemps_.push_back(acc);
       llvm::Value *rhs = emitExpr(node.rhs());
+      if (held)
+        liveTemps_.pop_back();
       acc = emitBinaryOp(node.op(), acc, accType, rhs, node.rhs().resolvedType(),
                          node.resolvedType(), node);
     }
@@ -1216,13 +1255,19 @@ llvm::Value *CodegenFunction::emitCall(const CallExpr &call) {
   assert(shouldEvaluateArgsLeftToRight(getCallArgEvaluationOrder(call)));
   std::vector<std::size_t> paramForArg = mapCallArguments(call, function);
   std::vector<llvm::Value *> args(function.params().size(), nullptr);
+  // Matrix arguments are held by this call until it is made (a later
+  // argument may throw); then the callee owns them.
+  std::size_t heldBefore = liveTemps_.size();
   for (std::size_t i = 0; i < call.args().size(); ++i) {
     const Expr &arg = *call.args()[i];
     std::size_t index = paramForArg[i];
     llvm::Value *value = emitExpr(arg);
     if (index < args.size())
       args[index] = convert(value, arg.resolvedType(), signature->params()[index]);
+    if (isMatrix(arg.resolvedType()) && value)
+      liveTemps_.push_back(value);
   }
+  liveTemps_.resize(heldBefore);
 
   if (CodegenModule::isRuntimeExtern(function))
     return emitRuntimeExtern(function, args, call);
@@ -1230,7 +1275,87 @@ llvm::Value *CodegenFunction::emitCall(const CallExpr &call) {
   llvm::Function *lowered = cgm_.functionFor(function);
   if (!lowered)
     return defaultValue(call.resolvedType()); // Already reported.
-  return builder_.CreateCall(lowered, args);
+  llvm::Value *result = builder_.CreateCall(lowered, args);
+  // A MemoLang function may have thrown (C externs can't): go to the
+  // nearest `catch`, or back to this function's caller.
+  if (!function.isExtern())
+    checkPendingException();
+  return result;
+}
+
+// After a call that may throw: if an exception is pending, unwind.
+void CodegenFunction::checkPendingException() {
+  llvm::LLVMContext &context = cgm_.getLLVMContext();
+  auto *unwind = llvm::BasicBlock::Create(context, "exc.unwind", function_);
+  auto *next = llvm::BasicBlock::Create(context, "exc.none", function_);
+  llvm::Value *pending = builder_.CreateCall(cgm_.runtime(RuntimeFn::Pending));
+  builder_.CreateCondBr(builder_.CreateICmpNE(pending, builder_.getInt32(0)),
+                        unwind, next);
+  builder_.SetInsertPoint(unwind);
+  emitUnwind();
+  builder_.SetInsertPoint(next);
+}
+
+// An exception is pending (memolang_rt_throw was called): release what the
+// scopes inside the nearest `try` hold and go to its catch block, or, with
+// no `try` in this function, release everything and return to the caller
+// (which checks again). The returned value is never used.
+void CodegenFunction::emitUnwind() {
+  for (llvm::Value *temp : liveTemps_)
+    release(temp); // In-flight matrices of the expression being evaluated.
+  if (!tries_.empty()) {
+    emitCleanupsDownTo(tries_.back().scopeDepth);
+    builder_.CreateBr(tries_.back().handler);
+    return;
+  }
+  emitCleanupsDownTo(0);
+  const Type *returns = returnType();
+  if (!definition_ || isKind(returns, Type::Kind::Void))
+    builder_.CreateRetVoid();
+  else
+    builder_.CreateRet(defaultValue(returns));
+}
+
+void CodegenFunction::emitThrow(const ThrowStmt &stmt) {
+  llvm::Value *message = emitExpr(stmt.value());
+  builder_.CreateCall(cgm_.runtime(RuntimeFn::Throw), {message});
+  emitUnwind();
+}
+
+// try { ... } catch e { ... } (Interpreter::execTry). A throw in the try
+// block, here or in a function it calls, arrives at `handler`, with the
+// scopes inside the try already cleaned up; the catch block takes the
+// message from the runtime.
+void CodegenFunction::emitTry(const TryStmt &stmt) {
+  llvm::LLVMContext &context = cgm_.getLLVMContext();
+  auto *handler = llvm::BasicBlock::Create(context, "try.catch", function_);
+  auto *end = llvm::BasicBlock::Create(context, "try.end", function_);
+  tries_.push_back(Try{handler, scopes_.size()});
+  emitScopedBody(stmt.tryBody());
+  tries_.pop_back();
+  if (reachable())
+    builder_.CreateBr(end);
+
+  builder_.SetInsertPoint(handler);
+  if (llvm::pred_empty(handler)) {
+    // Nothing in the try block can throw: the catch block is dead code.
+    builder_.CreateUnreachable();
+  } else {
+    llvm::Value *message =
+        builder_.CreateCall(cgm_.runtime(RuntimeFn::TakeException));
+    scopes_.emplace_back(cgm_); // The catch variable's scope.
+    if (auto id = cgm_.getSema().catchVariable(stmt))
+      declareLocal(id->value, types_.strType(), stmt.catchVariable(), message);
+    emitScopedBody(stmt.catchBody());
+    if (reachable()) {
+      scopes_.back().emitCleanups(builder_);
+      builder_.CreateBr(end);
+    }
+    scopes_.pop_back();
+  }
+  builder_.SetInsertPoint(end);
+  if (llvm::pred_empty(end))
+    builder_.CreateUnreachable(); // Both blocks returned, threw or broke out.
 }
 
 llvm::Value *CodegenFunction::emitRuntimeExtern(const FunctionDef &function,

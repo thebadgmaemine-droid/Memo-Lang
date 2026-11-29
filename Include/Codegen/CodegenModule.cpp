@@ -151,6 +151,30 @@ llvm::GlobalVariable *CodegenModule::globalFor(std::uint32_t symbol) const {
   auto it = globals_.find(symbol);
   return it == globals_.end() ? nullptr : it->second;
 }
+
+CodegenModule::StaticSlot
+CodegenModule::staticLocal(std::uint32_t symbol, const Type *type,
+                           const std::string &name) {
+  if (auto it = globals_.find(symbol); it != globals_.end())
+    return {it->second, staticFlags_.lookup(symbol)};
+  llvm::Type *lowered = lowerType(type);
+  if (!lowered || lowered->isVoidTy())
+    lowered = llvm::Type::getInt64Ty(context_); // Sema reported the type.
+  std::string base = "memo.s." + name + "." + std::to_string(symbol);
+  auto *value = new llvm::GlobalVariable(
+      *module_, lowered, /*isConstant=*/false,
+      llvm::GlobalValue::InternalLinkage,
+      llvm::Constant::getNullValue(lowered), base);
+  auto *flag = new llvm::GlobalVariable(
+      *module_, llvm::Type::getInt1Ty(context_), /*isConstant=*/false,
+      llvm::GlobalValue::InternalLinkage,
+      llvm::ConstantInt::getFalse(context_), base + ".init");
+  globals_[symbol] = value;
+  staticFlags_[symbol] = flag;
+  if (type && type->kind() == Type::Kind::Matrix)
+    matrixGlobals_.push_back(value);
+  return {value, flag};
+}
 // For module edeclaration, also looks for memo.---
 void CodegenModule::declareModule(const Module &ast) {
   for (const auto &stmt : ast.body) {
@@ -400,6 +424,22 @@ llvm::FunctionCallee CodegenModule::runtime(RuntimeFn fn) {
     name = "memolang_rt_check_shape";
     signature = type(voidTy, {ptr, i64, i64, ptr});
     break;
+  case RuntimeFn::Throw:
+    name = "memolang_rt_throw";
+    signature = type(voidTy, {ptr});
+    break;
+  case RuntimeFn::Pending:
+    name = "memolang_rt_pending";
+    signature = type(i32, {});
+    break;
+  case RuntimeFn::TakeException:
+    name = "memolang_rt_take_exception";
+    signature = type(ptr, {});
+    break;
+  case RuntimeFn::CheckUncaught:
+    name = "memolang_rt_check_uncaught";
+    signature = type(voidTy, {});
+    break;
   }
   llvm::Function *function = llvm::Function::Create(
       signature, llvm::Function::ExternalLinkage, name, module_.get());
@@ -447,7 +487,11 @@ void CodegenModule::emitEntryPoint(const FunctionDef &mainFunction) {
 
   builder.CreateCall(runtime(RuntimeFn::Begin));
   builder.CreateCall(module_->getFunction("memo.init"));
+  // An exception nothing caught stops the program here, as in the
+  // interpreter: "runtime error: uncaught exception: <message>".
+  builder.CreateCall(runtime(RuntimeFn::CheckUncaught));
   llvm::Value *result = builder.CreateCall(userMain);
+  builder.CreateCall(runtime(RuntimeFn::CheckUncaught));
 
   const Type *returns =
       dynCast<FunctionType>(mainFunction.resolvedType())->returnType();

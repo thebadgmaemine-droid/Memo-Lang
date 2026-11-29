@@ -1,0 +1,41 @@
+# try / catch / throw (2026-11-29). main() returns how many checks passed.
+# Both modes must free every matrix, including ones held by calls the
+# exception leaves; compiled code must too (it unwinds with a flag checked
+# after each call, releasing what scopes and half-done expressions hold).
+# expect-result: 7
+
+extern def identity_matrix(int n) -> matrix<float>;
+extern def matrix_sum(matrix<float> m) -> float;
+def check(int x) -> int {
+    if x < 0 { throw f"negative: {x}"; }
+    return x * 2;
+}
+def deep(int n) -> int {
+    matrix<float> held = identity_matrix(3);   # freed while unwinding
+    if n == 0 { return check(-5); }
+    return deep(n - 1);
+}
+def must(bool ok) -> int {
+    if ok { return 1; }
+    throw "not ok";
+}
+def main() -> int {
+    int score = 0;
+    try { score += check(3); } catch e { score = -100; }      # no throw: 6
+    if score == 6 { score = 1; }
+    try { check(-1); score = -100; } catch e { if e == "negative: -1" { score++; } }
+    try { deep(4); } catch msg { if msg == "negative: -5" { score++; } }
+    int i = 0;
+    while true {
+        try { if i == 3 { throw "stop"; } } catch { break; }  # break out of the loop
+        i++;
+    }
+    if i == 3 { score++; }
+    for k in range(3) {
+        try { if k == 1 { throw f"k={k}"; } score++; } catch e { score += 10; }
+    }
+    if score == 4 + 2 + 10 { score = 5; }
+    try { try { throw "inner"; } catch e { throw e + "!"; } } catch e { if e == "inner!" { score++; } }
+    score += must(true);
+    return score;                                               # 7
+}

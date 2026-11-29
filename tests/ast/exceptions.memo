@@ -1,0 +1,12 @@
+# try / catch / throw in the tree.
+def f(int x) -> int {
+    try {
+        if x < 0 { throw f"bad {x}"; }
+        return x;
+    } catch e {
+        return 0;
+    }
+}
+def g() {
+    try { f(1); } catch { }
+}

@@ -1,0 +1,24 @@
+# Destructive reads across try / catch: the catch block may start after any
+# call or throw in the try block, so a matrix consumed there is "maybe
+# consumed" in the catch block and after the try.
+def might_fail(int x) -> int {
+    if x < 0 { throw "negative"; }
+    return x;
+}
+def consumed_in_try(matrix<float> m, int x) -> matrix<float> {
+    try {
+        matrix<float> r = copy(m) @ m;
+        might_fail(x);
+    } catch e {
+        return m;   # expect-error: 16: use of consumed matrix 'm'
+    }
+    return copy(m);
+}
+def ok_copy_in_catch(matrix<float> m, int x) -> matrix<float> {
+    try {
+        might_fail(x);
+    } catch e {
+        return copy(m);
+    }
+    return m;
+}

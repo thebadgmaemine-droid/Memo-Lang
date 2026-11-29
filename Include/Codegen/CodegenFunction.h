@@ -63,6 +63,12 @@ private:
   void emitWhile(const WhileStmt &loop);
   void emitFor(const ForStmt &loop);
   void emitCase(const CaseStmt &stmt);
+  // Exceptions (2026-11-29): `throw` sets the runtime's pending exception
+  // and unwinds; every call to a MemoLang function is followed by a check.
+  void emitThrow(const ThrowStmt &stmt);
+  void emitTry(const TryStmt &stmt);
+  void emitUnwind();
+  void checkPendingException();
   void emitBreak(const BreakStmt &stmt);
   // A range(...) call's start, stop and step as i64, evaluated left to
   // right; panics on a step of 0 (Interpreter::evalRange).
@@ -149,6 +155,16 @@ private:
     std::size_t scopeDepth; // Scopes to close on `break`.
   };
   std::vector<Loop> loops_{};
+  struct Try {
+    llvm::BasicBlock *handler; // The catch block.
+    std::size_t scopeDepth;    // Scopes to clean up before going there.
+  };
+  std::vector<Try> tries_{};
+  // Matrix references an expression holds while it evaluates something that
+  // may throw (the left side of `a @ f()`, earlier arguments of a call, the
+  // current value in `m += f()`). No variable owns them, so emitUnwind()
+  // releases them.
+  std::vector<llvm::Value *> liveTemps_{};
   std::unordered_map<std::uint32_t, Slot> locals_{};
 };
 
