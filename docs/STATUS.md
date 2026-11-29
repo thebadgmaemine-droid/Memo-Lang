@@ -1,6 +1,6 @@
 # MemoLang: remaining work
 
-Last updated: 2026-11-28. Done: source/diag, lexer, parser, AST, types, sema,
+Last updated: 2026-11-29. Done: source/diag, lexer, parser, AST, types, sema,
 destructive-read analysis, driver, interpreter, CPU runtime, benchmarks,
 codegen core (`--emit-llvm/-bc/-S/-c`, `-O0..3`, `nounwind`, data layout),
 integer types `i8`/`i16`/`i32`/`i64` and `u8`/`u16`/`u32`/`u64`, macros (see 4b),
@@ -36,12 +36,13 @@ Files: `Include/Codegen/CodegenFunction.cpp`, `CodegenModule.cpp`
 
 
 ## 5. GPU runtime (plan: `docs/gpu-runtime.md` §6)
-- [ ] `~Runtime()` + `#if` blocks, CPU unchanged — `Runtime/runtime.h`
-- [ ] `MEMOLANG_RUNTIME=cuda` CMake switch + throwing `runtime_cuda.cu` stub — `CMakeLists.txt`, `Include/Runtime/runtime_cuda.cu` (new)
+- [x] `~Runtime()` + `#if` blocks, CPU unchanged (2026-11-29) — `Runtime/runtime.h`; `format*` moved to `Runtime/runtime_format.cpp` (both builds)
+- [x] `MEMOLANG_RUNTIME=cuda` CMake switch + throwing `runtime_cuda.cu` stub (2026-11-29) — `CMakeLists.txt`, `Include/Runtime/runtime_cuda.cu`. Static library, CUDA libs on the link line. Built for real on 2026-11-29 (Linux, CUDA 13.1, nvcc host compiler GCC 15.2, no GPU): a `-c` program linked with `--print-link-flags` loads libcublas/libcudart and stops with "CUDA runtime: random is not implemented yet". `ctest` in that build: 58/73 pass; the 15 failures are exactly the tests that use matrices, all with that error
 - [ ] alloc/release, zeros, copy, random, identity (needs a GPU)
 - [ ] matmul (cuBLAS gemm), add/scale (geam), sum (CUB) (needs a GPU)
 - [ ] Per-op timing with sync; `membench` CPU vs CUDA memory must match — `tests/runner.cpp`
-- [ ] `--version` prints the runtime; separate CUDA results file — `Driver/driver.cpp`, `docs/results/`
+- [x] `--version` prints the runtime (2026-11-29) — `Driver/driver.cpp`
+- [ ] Separate CUDA results file — `docs/results/`
 - [ ] Later: fused element-wise NVPTX kernels — `Include/IR/IRBuilder_GPU.{h,cpp}` (empty), `CodegenAction::prepareTarget()`
 - [ ] `STL/libmat.{h,cc}` (empty) —  'Includes the algorithm discussed in dc'
 
@@ -49,4 +50,4 @@ Files: `Include/Codegen/CodegenFunction.cpp`, `CodegenModule.cpp`
 - [ ] Bigger, model-like workloads + cuBLAS-only reference — `benchmarks/`, `benchmarks/cpp/`
 - [ ] Update the report's "Main Source Files" table to the real file names — `submission-online-final/*.tex`
 - [ ] Finish `docs/codegen-internals [ WRITE LATER ].txt`; update `CHANGELOG.md` for codegen (11-17 → 11-20)
-- [ ] Link instructions incl. CUDA libs — `CMakeLists.txt` comment, this file
+- [x] Link instructions incl. CUDA libs (2026-11-29): `MemoLang -c prog.memo -o prog.o && c++ prog.o $(MemoLang --print-link-flags) -o prog`, the same for CPU and CUDA builds; written out per OS in the `CMakeLists.txt` comment above `MemoLangRuntime`

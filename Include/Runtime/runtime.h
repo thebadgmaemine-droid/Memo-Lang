@@ -12,9 +12,10 @@
 // memory while it does. The interpreter (Interp/interpreter.h) calls it when a
 // MemoLang program runs.
 //
-// This is the CPU version. The memory numbers (allocations, frees, peak
-// memory) don't depend on the device, so they carry over to a GPU. A cuBLAS /
-// CUTLASS version, for real GPU timing, needs a machine with an NVIDIA GPU.
+// Two implementations, chosen when MemoLang is built (-DMEMOLANG_RUNTIME=...):
+// runtime.cpp (CPU, the default) and runtime_cuda.cu (cuBLAS; see
+// docs/gpu-runtime.md). The memory numbers (allocations, frees, peak memory)
+// don't depend on the device, so they are identical in both builds.
 //
 // Every matrix lives in a std::shared_ptr. When the last reference goes away
 // the buffer is freed and the statistics are updated, so "when is memory
@@ -57,8 +58,16 @@ private:
   std::int64_t rows_;
   std::int64_t cols_;
   ElementType type_;
+  // MEMOLANG_RUNTIME_CUDA changes the layout of Matrix and Runtime, so it is
+  // a PUBLIC definition of MemoLangRuntime (CMakeLists.txt): every file that
+  // includes this header must see the same value. No CUDA header here; the
+  // CUDA state stays behind opaque pointers (docs/gpu-runtime.md 3.1).
+#if defined(MEMOLANG_RUNTIME_CUDA) && MEMOLANG_RUNTIME_CUDA
+  void *device_ = nullptr; // bytes() bytes of device memory, row-major.
+#else
   std::vector<float> f32_;
   std::vector<double> f64_;
+#endif
 };
 
 using MatrixRef = std::shared_ptr<Matrix>;
@@ -71,6 +80,7 @@ struct RuntimeError {
 class Runtime {
 public:
   explicit Runtime(std::uint32_t seed = 20261112);
+  ~Runtime(); // Defined where CudaState is complete (runtime.cpp / runtime_cuda.cu).
   Runtime(const Runtime &) = delete;
   Runtime &operator=(const Runtime &) = delete;
 
@@ -99,9 +109,14 @@ private:
 
   MemoryStats stats_;
   std::mt19937 rng_;
+#if defined(MEMOLANG_RUNTIME_CUDA) && MEMOLANG_RUNTIME_CUDA
+  struct CudaState; // Stream + cuBLAS handle; defined in runtime_cuda.cu.
+  std::unique_ptr<CudaState> cuda_;
+#endif
 };
 
-// Text of a value inside an interpolated string (f"x = {x}"). The
+// Text of a value inside an interpolated string (f"x = {x}"), in
+// runtime_format.cpp (shared by both builds). The
 // interpreter and compiled code (runtime_abi.h) both call these, so a program
 // prints the same text either way.
 //   - Integers: decimal; `isUnsigned` reads the bits as a u64.

@@ -78,7 +78,7 @@ Building a runnable program:
     cmake -S . -B build -DMEMOLANG_USE_LLVM=ON
     cmake --build build --target MemoLang MemoLangRuntime
     build/MemoLang -c prog.memo
-    c++ prog.o build/libMemoLangRuntime.a -o prog
+    c++ prog.o $(build/MemoLang --print-link-flags) -o prog
     ./prog                         # prints "main() returned ..."
 
 Code generation is only compiled when MEMOLANG_USE_LLVM=ON. That option

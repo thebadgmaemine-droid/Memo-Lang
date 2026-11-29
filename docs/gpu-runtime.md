@@ -1,6 +1,10 @@
 # CUDA matrix runtime and the `MEMOLANG_RUNTIME` switch (design draft)
 
-Status: draft, 2026-11-18. Nothing here is implemented yet.
+Status: draft, 2026-11-18. 2026-11-29: steps 1 and 2 of section 6 done
+(header refactor, CMake switch, stub `runtime_cuda.cu`, `--print-link-flags`);
+the stub builds with CUDA 13.1 / nvcc (no GPU yet; see `docs/STATUS.md` §5).
+Library form decided: **static** `libMemoLangRuntime.a`, CUDA libraries on
+the link line (not a shared runtime, not static cuBLAS, which Windows lacks).
 Owner: whoever picks it up; update `docs/STATUS.md` when work starts.
 
 ## 1. Goal
@@ -296,13 +300,20 @@ Notes:
 - CI and machines without the toolkit keep the default `cpu`. Nothing
   changes for them.
 - Linking a compiled program by hand now needs the CUDA libraries too,
-  because a static library doesn't carry its dependencies:
-  `c++ prog.o libMemoLangRuntime.a -lcudart -lcublas -o prog`
-  (plus `-L$CUDA_HOME/lib64`). Document this next to the existing command
-  in the `CMakeLists.txt` comment and in `STATUS.md`.
-- Optional: have `MemoLang --version` print the runtime (`runtime: cuda`)
-  so benchmark results can't be mixed up. A `MEMOLANG_RUNTIME_NAME`
-  definition on `MemoLangFrontend` is enough.
+  because a static library doesn't carry its dependencies. Done
+  (2026-11-29): `MemoLang --print-link-flags` prints the whole list for the
+  build it comes from (runtime library, full paths of cuBLAS and cudart, and
+  an rpath on Linux), so the command is the same for both builds:
+  `c++ prog.o $(MemoLang --print-link-flags) -o prog`. The list is written
+  by `file(GENERATE)` into `<build>/generated/<config>/MemoLangLinkConfig.h`.
+- As built (2026-11-29), beyond the snippet above: `CMAKE_CUDA_RUNTIME_LIBRARY`
+  is `Shared` so CMake doesn't add a static cudart next to `CUDA::cudart`;
+  `formatInt`/`formatFloat`/`formatBool` moved to `runtime_format.cpp`,
+  which both builds compile; `memolang_warnings()` wraps its flags in
+  `$<COMPILE_LANGUAGE:CXX>`; the `#if`s in `runtime.h` are
+  `defined(MEMOLANG_RUNTIME_CUDA) && MEMOLANG_RUNTIME_CUDA` (`-Wundef`).
+- `MemoLang --version` prints the runtime (`runtime: cuda`) so benchmark
+  results can't be mixed up (done 2026-11-29, `MEMOLANG_RUNTIME_NAME`).
 
 ## 6. Order of work
 
