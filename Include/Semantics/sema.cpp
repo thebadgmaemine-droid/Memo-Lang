@@ -41,8 +41,8 @@
 
 #include "AST.h"
 #include "Diag/diagengine.h"
-#include "Types/Typecontext.h"
 #include "Support/Compiler.h"
+#include "Types/Typecontext.h"
 
 namespace MemoLang::sema {
 namespace {
@@ -53,58 +53,96 @@ std::string typeName(const Type *type) {
 
 std::string_view binaryOpSpelling(BinaryOp op) {
   switch (op) {
-  case BinaryOp::Add: return "+";
-  case BinaryOp::Sub: return "-";
-  case BinaryOp::Mul: return "*";
-  case BinaryOp::Div: return "/";
-  case BinaryOp::FloorDiv: return "//";
-  case BinaryOp::Mod: return "%";
-  case BinaryOp::Pow: return "**";
-  case BinaryOp::MatMul: return "@";
-  case BinaryOp::Eq: return "==";
-  case BinaryOp::Ne: return "!=";
-  case BinaryOp::Lt: return "<";
-  case BinaryOp::Le: return "<=";
-  case BinaryOp::Gt: return ">";
-  case BinaryOp::Ge: return ">=";
-  case BinaryOp::BitAnd: return "&";
-  case BinaryOp::BitOr: return "|";
-  case BinaryOp::BitXor: return "^";
-  case BinaryOp::Shl: return "<<";
-  case BinaryOp::Shr: return ">>";
-  case BinaryOp::And: return "and";
-  case BinaryOp::Or: return "or";
-  case BinaryOp::Is: return "is";
-  case BinaryOp::IsNot: return "is not";
-  case BinaryOp::In: return "in";
-  case BinaryOp::NotIn: return "not in";
+  case BinaryOp::Add:
+    return "+";
+  case BinaryOp::Sub:
+    return "-";
+  case BinaryOp::Mul:
+    return "*";
+  case BinaryOp::Div:
+    return "/";
+  case BinaryOp::FloorDiv:
+    return "//";
+  case BinaryOp::Mod:
+    return "%";
+  case BinaryOp::Pow:
+    return "**";
+  case BinaryOp::MatMul:
+    return "@";
+  case BinaryOp::Eq:
+    return "==";
+  case BinaryOp::Ne:
+    return "!=";
+  case BinaryOp::Lt:
+    return "<";
+  case BinaryOp::Le:
+    return "<=";
+  case BinaryOp::Gt:
+    return ">";
+  case BinaryOp::Ge:
+    return ">=";
+  case BinaryOp::BitAnd:
+    return "&";
+  case BinaryOp::BitOr:
+    return "|";
+  case BinaryOp::BitXor:
+    return "^";
+  case BinaryOp::Shl:
+    return "<<";
+  case BinaryOp::Shr:
+    return ">>";
+  case BinaryOp::And:
+    return "and";
+  case BinaryOp::Or:
+    return "or";
+  case BinaryOp::Is:
+    return "is";
+  case BinaryOp::IsNot:
+    return "is not";
+  case BinaryOp::In:
+    return "in";
+  case BinaryOp::NotIn:
+    return "not in";
   }
   return "?";
 }
 
 std::string_view unaryOpSpelling(UnaryOp op) {
   switch (op) {
-  case UnaryOp::AddressOf: return "&";
-  case UnaryOp::Deref: return "*";
+  case UnaryOp::AddressOf:
+    return "&";
+  case UnaryOp::Deref:
+    return "*";
   case UnaryOp::PreInc:
-  case UnaryOp::PostInc: return "++";
+  case UnaryOp::PostInc:
+    return "++";
   case UnaryOp::PreDec:
-  case UnaryOp::PostDec: return "--";
-  case UnaryOp::Neg: return "-";
-  case UnaryOp::Inv: return "~";
-  case UnaryOp::Not: return "not";
+  case UnaryOp::PostDec:
+    return "--";
+  case UnaryOp::Neg:
+    return "-";
+  case UnaryOp::Inv:
+    return "~";
+  case UnaryOp::Not:
+    return "not";
   }
   return "?";
 }
 
 BinaryOp compoundToBinary(AssignOp op) {
   switch (op) {
-  case AssignOp::Add: return BinaryOp::Add;
-  case AssignOp::Sub: return BinaryOp::Sub;
-  case AssignOp::Mul: return BinaryOp::Mul;
-  case AssignOp::Div: return BinaryOp::Div;
-  case AssignOp::Mod: return BinaryOp::Mod;
-  case AssignOp::Assign: break;
+  case AssignOp::Add:
+    return BinaryOp::Add;
+  case AssignOp::Sub:
+    return BinaryOp::Sub;
+  case AssignOp::Mul:
+    return BinaryOp::Mul;
+  case AssignOp::Div:
+    return BinaryOp::Div;
+  case AssignOp::Mod:
+    return BinaryOp::Mod;
+  case AssignOp::Assign:
+    break;
   }
   return BinaryOp::Add;
 }
@@ -180,6 +218,59 @@ std::optional<std::string> constantOverflow(const Type &target,
   return "which can't hold " + constantSpelling(*constant);
 }
 
+// Missing-return check. True if running `body` can't reach its end: every
+// path ends in `return`, or in a `while true` that nothing breaks out of.
+// Deliberately simple, like C#/Java's rule: a condition counts as constant
+// only when it is the literal `true`, so `while 1 == 1` isn't infinite here.
+bool breaksOut(std::span<const std::unique_ptr<Statement>> body);
+
+bool alwaysReturns(std::span<const std::unique_ptr<Statement>> body) {
+  for (const auto &stmt : body) {
+    switch (stmt->kind()) {
+    case NodeKind::ReturnStmt:
+      return true; // Anything after it is never reached.
+    case NodeKind::IfStmt: {
+      const auto &branch = static_cast<const IfStmt &>(*stmt);
+      if (alwaysReturns(branch.thenBody()) && alwaysReturns(branch.elseBody()))
+        return true;
+      break;
+    }
+    case NodeKind::WhileStmt: {
+      const auto &loop = static_cast<const WhileStmt &>(*stmt);
+      const Expr &condition = loop.condition();
+      bool forever = condition.kind() == NodeKind::BooleanLiteral &&
+                     static_cast<const BooleanLiteral &>(condition).value();
+      if (forever && !breaksOut(loop.body()))
+        return true; // `while true` without `break` never ends normally.
+      break;
+    }
+    default:
+      break;
+    }
+  }
+  return false;
+}
+
+// True if `body` has a `break` for the loop that owns it: nested loops take
+// their own breaks, so they aren't searched.
+bool breaksOut(std::span<const std::unique_ptr<Statement>> body) {
+  for (const auto &stmt : body) {
+    switch (stmt->kind()) {
+    case NodeKind::BreakStmt:
+      return true;
+    case NodeKind::IfStmt: {
+      const auto &branch = static_cast<const IfStmt &>(*stmt);
+      if (breaksOut(branch.thenBody()) || breaksOut(branch.elseBody()))
+        return true;
+      break;
+    }
+    default:
+      break;
+    }
+  }
+  return false;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -208,7 +299,8 @@ struct SemanticAnalyzer::FunctionContext {
 // Opens a block scope for its lifetime.
 class SemanticAnalyzer::ScopeGuard {
 public:
-  explicit ScopeGuard(SemanticAnalyzer &analyzer MEMOLANG_LIFETIMEBOUND) : analyzer_(analyzer) {
+  explicit ScopeGuard(SemanticAnalyzer &analyzer MEMOLANG_LIFETIMEBOUND)
+      : analyzer_(analyzer) {
     Scope *parent = analyzer.localScopes_.empty()
                         ? &analyzer.global_
                         : analyzer.localScopes_.back().get();
@@ -224,7 +316,8 @@ private:
 
 SemanticAnalyzer::SemanticAnalyzer(TypeContext &types, DiagnosticEngine &diags)
     : types_(types), diagnostics_(diags),
-      topLevel_(std::make_unique<FunctionContext>()), current_(topLevel_.get()) {
+      topLevel_(std::make_unique<FunctionContext>()),
+      current_(topLevel_.get()) {
   // Built-in functions.
   Symbol copy;
   copy.name = "copy";
@@ -310,10 +403,18 @@ std::string SemanticAnalyzer::dumpSymbolTable() const {
   for (const Symbol &s : symbols_) {
     const char *kind = "variable";
     switch (s.kind) {
-    case Symbol::Kind::Variable: kind = s.isLocal ? "local" : "global"; break;
-    case Symbol::Kind::Parameter: kind = "parameter"; break;
-    case Symbol::Kind::Function: kind = "function"; break;
-    case Symbol::Kind::Builtin: kind = "built-in"; break;
+    case Symbol::Kind::Variable:
+      kind = s.isLocal ? "local" : "global";
+      break;
+    case Symbol::Kind::Parameter:
+      kind = "parameter";
+      break;
+    case Symbol::Kind::Function:
+      kind = "function";
+      break;
+    case Symbol::Kind::Builtin:
+      kind = "built-in";
+      break;
     }
     out << s.name << " : "
         << (s.kind == Symbol::Kind::Builtin ? "built-in"
@@ -331,16 +432,25 @@ const Type *SemanticAnalyzer::resolveType(const TypeExpr &node) {
   const std::string &name = node.name();
   const Type *type = types_.errorType();
   if (name == "matrix") {
+    auto dims = node.dims();
     if (node.args().size() != 1) {
       error(node, "'matrix' needs one element type, e.g. matrix<float>");
+    } else if (dims.size() != 0 && dims.size() != 2) {
+      error(node, "a matrix shape needs two dimensions, rows and columns:");
     } else {
       const TypeExpr &elementNode = *node.args()[0];
       const Type *element = resolveType(elementNode);
-      if (!element->isError() && !element->isNumeric())
+      if (!element->isError() && !element->isNumeric()) {
         error(elementNode,
               "matrix elements must be numbers, not " + typeName(element));
-      else if (!element->isError())
-        type = types_.matrixType(element);
+      } else if (!element->isError()) {
+        std::optional<std::int64_t> rows, cols;
+        if (dims.size() == 2) {
+          rows = dims[0];
+          cols = dims[1];
+        }
+        type = types_.matrixType(element, rows, cols);
+      }
     }
   } else if (name == "ptr") {
     // Only the parser builds this, from `T*`, so it always has one argument.
@@ -358,7 +468,6 @@ const Type *SemanticAnalyzer::resolveType(const TypeExpr &node) {
   } else {
     error(node, "unknown type " + quoteForMessage(name));
   }
-  
 
   node.setResolvedType(type);
   return type;
@@ -386,7 +495,8 @@ const Type *SemanticAnalyzer::commonNumericType(const Type &lhs,
   const auto *lf = dynCast<FloatType>(&lhs);
   const auto *rf = dynCast<FloatType>(&rhs);
   if (lf || rf)
-    return types_.floatType(std::max(lf ? lf->bits() : 0u, rf ? rf->bits() : 0u));
+    return types_.floatType(
+        std::max(lf ? lf->bits() : 0u, rf ? rf->bits() : 0u));
   const auto &li = static_cast<const IntType &>(lhs);
   const auto &ri = static_cast<const IntType &>(rhs);
   if (li.bits() != ri.bits())
@@ -418,7 +528,8 @@ const Type *SemanticAnalyzer::checkArithmetic(BinaryOp op, const Type &lhs,
         !dimensionsAgree(lm->rows(), rm->rows()) ||
         !dimensionsAgree(lm->cols(), rm->cols()))
       return nullptr;
-    return types_.matrixType(lm->element(), mergeDimension(lm->rows(), rm->rows()),
+    return types_.matrixType(lm->element(),
+                             mergeDimension(lm->rows(), rm->rows()),
                              mergeDimension(lm->cols(), rm->cols()));
   }
   // Scaling: matrix * number, number * matrix, matrix / number.
@@ -446,8 +557,8 @@ bool SemanticAnalyzer::checkComparison(BinaryOp op, const Type &lhs,
   bool bothNumeric = lhs.isNumeric() && rhs.isNumeric();
   if (op == BinaryOp::Eq || op == BinaryOp::Ne)
     return bothNumeric || &lhs == &rhs;
-  return bothNumeric || (lhs.kind() == Type::Kind::Str &&
-                         rhs.kind() == Type::Kind::Str);
+  return bothNumeric ||
+         (lhs.kind() == Type::Kind::Str && rhs.kind() == Type::Kind::Str);
 }
 
 // ---------------------------------------------------------------------------
@@ -488,18 +599,19 @@ void SemanticAnalyzer::declareFunctionSignature(const FunctionDef &function) {
   symbol.function = &function;
   symbol.type = types_.functionType(info->paramTypes, info->returnType);
   const Type *type = types_.functionType(info->paramTypes, info->returnType);
-  function.setResolvedType(type); // set resolved type of the resolved params to handle extern clashes
-  if(function.isExtern() && localScopes_.empty()) {
-    if(auto prev=  global_.lookupLocal(function.name())) {
+  function.setResolvedType(type); // set resolved type of the resolved params to
+                                  // handle extern clashes
+  if (function.isExtern() && localScopes_.empty()) {
+    if (auto prev = global_.lookupLocal(function.name())) {
       const Symbol &p = symbols_[prev->value]; // p is the previous extern
-      if(p.function&&p.function->isExtern() && p.function->externName() == function.externName() && p.type == type) {
-        info->symbol = *prev; // Reuse symbol for the same function, previous symbol take priority
+      if (p.function && p.function->isExtern() &&
+          p.function->externName() == function.externName() && p.type == type) {
+        info->symbol = *prev; // Reuse symbol for the same function, previous
+                              // symbol take priority
         functions_.emplace(&function, std::move(info));
         return;
       }
       // Reports different type as normal after
-
-
     }
   }
   function.setResolvedType(symbol.type);
@@ -548,12 +660,21 @@ void SemanticAnalyzer::analyzeFunctionBody(const FunctionDef &function) {
   localScopes_ = std::move(callerScopes);
 
   if (info.returnType->kind() == Type::Kind::Auto) {
-    info.returnType = context.inferredReturn ? context.inferredReturn
-                                             : types_.voidType();
+    info.returnType =
+        context.inferredReturn ? context.inferredReturn : types_.voidType();
     Symbol &symbol = symbols_[info.symbol.value];
     symbol.type = types_.functionType(info.paramTypes, info.returnType);
     function.setResolvedType(symbol.type);
   }
+  // Falling off the end of a function that returns a value would silently
+  // return 0 (codegen) or nothing (interpreter).
+  if (!function.isExtern() && !info.returnType->isError() &&
+      info.returnType->kind() != Type::Kind::Void &&
+      !alwaysReturns(function.body()))
+    error(function, quoteForMessage(function.name()) +
+                        " must return a value of type " +
+                        typeName(info.returnType) +
+                        " on every path, but can reach its end without one");
   info.state = FunctionInfo::State::Done;
 }
 
@@ -562,6 +683,7 @@ const Type *SemanticAnalyzer::functionReturnType(const FunctionDef &function,
   FunctionInfo &info = *functions_.at(&function);
   if (info.returnType->kind() != Type::Kind::Auto)
     return info.returnType;
+
   if (info.state == FunctionInfo::State::NotStarted)
     analyzeFunctionBody(function);
   if (info.returnType->kind() != Type::Kind::Auto)
@@ -757,9 +879,9 @@ void SemanticAnalyzer::analyzeAssign(const AssignStmt &assign) {
     BinaryOp op = compoundToBinary(assign.op());
     result = checkArithmetic(op, *targetType, *value);
     if (!result) {
-      error(assign, "invalid operands to '" +
-                        std::string(binaryOpSpelling(op)) + "=': " +
-                        typeName(targetType) + " and " + typeName(value));
+      error(assign,
+            "invalid operands to '" + std::string(binaryOpSpelling(op)) +
+                "=': " + typeName(targetType) + " and " + typeName(value));
       return;
     }
   }
@@ -789,8 +911,7 @@ void SemanticAnalyzer::analyzeAssign(const AssignStmt &assign) {
 }
 
 void SemanticAnalyzer::analyzeReturn(const ReturnStmt &ret) {
-  const Type *value =
-      ret.value() ? inferExpressionType(*ret.value()) : nullptr;
+  const Type *value = ret.value() ? inferExpressionType(*ret.value()) : nullptr;
   FunctionContext &context = *current_;
   if (context.function == nullptr) {
     error(ret, "'return' outside a function");
@@ -821,7 +942,8 @@ void SemanticAnalyzer::analyzeReturn(const ReturnStmt &ret) {
                           context.inferredReturn->kind() != Type::Kind::Void;
     if (bothHaveValues && type->isNumeric() &&
         context.inferredReturn->isNumeric()) {
-      context.inferredReturn = commonNumericType(*context.inferredReturn, *type);
+      context.inferredReturn =
+          commonNumericType(*context.inferredReturn, *type);
       return;
     }
     if (bothHaveValues && checkAssignment(*context.inferredReturn, *type))
@@ -957,8 +1079,7 @@ const Type *SemanticAnalyzer::inferName(const NameExpr &name) {
   resolutions_[&name] = *id;
   const Symbol &symbol = symbols_[id->value];
   if (symbol.kind == Symbol::Kind::Builtin) {
-    error(name, quoteForMessage(name.name()) +
-                    " is a built-in function");
+    error(name, quoteForMessage(name.name()) + " is a built-in function");
     return types_.errorType();
   }
   if (symbol.kind == Symbol::Kind::Function) {
@@ -1015,8 +1136,7 @@ const Type *SemanticAnalyzer::inferUnary(const UnaryExpr &unary) {
     std::string op(unaryOpSpelling(unary.op()));
     // `(*p)++` changes what p points to; inferUnary already checked `p`.
     if (unary.operand().kind() == NodeKind::UnaryExpr &&
-        static_cast<const UnaryExpr &>(unary.operand()).op() ==
-            UnaryOp::Deref)
+        static_cast<const UnaryExpr &>(unary.operand()).op() == UnaryOp::Deref)
       return operand;
     if (unary.operand().kind() != NodeKind::NameExpr) {
       error(unary, "'" + op + "' needs a variable or '*pointer'");
@@ -1032,7 +1152,8 @@ const Type *SemanticAnalyzer::inferUnary(const UnaryExpr &unary) {
     return operand;
   }
   }
-  error(unary, "invalid operand to '" + std::string(unaryOpSpelling(unary.op())) +
+  error(unary, "invalid operand to '" +
+                   std::string(unaryOpSpelling(unary.op())) +
                    "': " + typeName(operand));
   return types_.errorType();
 }
@@ -1078,8 +1199,8 @@ const Type *SemanticAnalyzer::combineBinary(const BinaryExpr &binary,
       error(binary, "'*' isn't defined for two matrices; use '@' for matrix "
                     "multiplication");
     else
-      error(binary, "invalid operands to '" + spelling + "': " +
-                        typeName(lhs) + " and " + typeName(rhs));
+      error(binary, "invalid operands to '" + spelling + "': " + typeName(lhs) +
+                        " and " + typeName(rhs));
     return types_.errorType();
   case BinaryOp::Eq:
   case BinaryOp::Ne:
@@ -1193,10 +1314,9 @@ const Type *SemanticAnalyzer::inferCall(const CallExpr &call) {
   for (std::size_t i = 0; i < args.size(); ++i) {
     std::size_t index = i;
     if (!names.empty() && !names[i].empty()) {
-      auto it = std::find_if(params.begin(), params.end(),
-                             [&](const FunctionDef::Param &p) {
-                               return p.name == names[i];
-                             });
+      auto it = std::find_if(
+          params.begin(), params.end(),
+          [&](const FunctionDef::Param &p) { return p.name == names[i]; });
       if (it == params.end()) {
         error(*args[i], quotedName + " has no parameter named " +
                             quoteForMessage(names[i]));
@@ -1232,8 +1352,8 @@ const Type *SemanticAnalyzer::inferCall(const CallExpr &call) {
     // Like declarations and returns: f(300) for a u8 parameter would pass 44.
     else if (auto overflow = constantOverflow(*info.paramTypes[p], arg))
       error(arg, "argument for " + quoteForMessage(params[p].name) + " of " +
-                     quotedName + " has type " +
-                     typeName(info.paramTypes[p]) + ", " + *overflow);
+                     quotedName + " has type " + typeName(info.paramTypes[p]) +
+                     ", " + *overflow);
   }
   return functionReturnType(function, call);
 }

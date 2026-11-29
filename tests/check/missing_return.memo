@@ -1,0 +1,65 @@
+# A function that returns a value must return one on every path.
+
+def ok_plain(int x) -> int {
+    return x;
+}
+
+def ok_if_else(int x) -> int {
+    if x > 0 {
+        return 1;
+    } else {
+        return -1;
+    }
+}
+
+def ok_nested(int x) -> int {
+    if x > 0 {
+        if x > 10 { return 2; } else { return 1; }
+    } else {
+        return 0;
+    }
+}
+
+def ok_forever(int x) -> int {
+    while true {                  # never ends normally
+        if x > 3 { return x; }
+        x++;
+        while true { break; }     # this break leaves the inner loop only
+    }
+}
+
+def ok_void(int x) {
+    if x > 0 { return; }
+}
+
+def ok_code_after_return() -> int {
+    return 1;
+    int dead = 2;
+}
+
+def no_return() -> int {          # expect-error: 1: 'no_return' must return a value of type 'int' on every path, but can reach its end without one
+    int x = 1;
+}
+
+def if_without_else(int x) -> int {   # expect-error: 1: 'if_without_else' must return a value of type 'int' on every path, but can reach its end without one
+    if x > 0 { return 1; }
+}
+
+def one_branch(int x) -> int {        # expect-error: 1: 'one_branch' must return a value of type 'int' on every path, but can reach its end without one
+    if x > 0 { return 1; } else { x = 2; }
+}
+
+def loop_with_break(int x) -> int {   # expect-error: 1: 'loop_with_break' must return a value of type 'int' on every path, but can reach its end without one
+    while true {
+        if x > 3 { break; }
+        x++;
+    }
+}
+
+def conditional_loop(int x) -> int {  # expect-error: 1: 'conditional_loop' must return a value of type 'int' on every path, but can reach its end without one
+    while x < 3 { return x; }
+}
+
+def inferred(bool c) {                # expect-error: 1: 'inferred' must return a value of type 'int' on every path, but can reach its end without one
+    if c { return 1; }
+}

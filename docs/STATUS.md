@@ -5,21 +5,17 @@ destructive-read analysis, driver, interpreter, CPU runtime, benchmarks,
 codegen core (`--emit-llvm/-bc/-S/-c`, `-O0..3`, `nounwind`, data layout),
 integer types `i8`/`i16`/`i32`/`i64` and `u8`/`u16`/`u32`/`u64`, macros (see 4b),
 interpolated strings `f"x = {x:.2f}"`, `import`, integer range checks.
-
+## Don't need for now
 ## 1. Codegen: unsupported constructs
 Files: `Include/Codegen/CodegenFunction.cpp`, `CodegenModule.cpp`
-
 - [ ] Vector / generic / function-typed values (`CodegenModule.cpp:81,97,107,183`)
 - [ ] Calls through non-named callees
-- [x] Missing int/float/matrix ops (2026-11-28): every operator sema accepts on ints and floats was already emitted; the one gap was matrix `==` / `!=` (sema accepted it, both backends failed). Now `Runtime::matequal` / `memolang_rt_matrix_equal`; comparing consumes neither matrix — tests `check/matrix_equal`, `run/matrix_equal`
-
 ## 2. Codegen: quality / features
 - [ ] `noalias`/`nonnull` returns on runtime alloc fns; `memory(...)` on pure helpers — `CodegenModule.cpp`, `Include/Runtime/runtime_abi.h`
 - [ ] Debug info (DIBuilder) + positioned backend diagnostics — `CodegenModule.cpp`, `CodegenFunction.cpp`, `Diag/BackendDiagnostics.cpp`
 - [ ] Host CPU/features (`-march=native`) instead of `"generic"` — `CodegenAction.cpp:120`, `CodegenOptions.h`, `Driver/driver.cpp`
 - [ ] JIT path (LLJIT; orcjit already linked) using `runtime_abi` `lastResult()`/`setEchoResult()` — `CodegenAction.{h,cpp}`, `Driver/driver.cpp`
 - [ ] Use `Linker` for per-file modules (implemented, never called) — `Codegen/Linker.{h,cpp}`, `ModuleBuilder.cpp`. Not needed for `import`, which merges files at the AST level (`Driver/ModuleLoader.cpp`); only for separate compilation
-- [x] Remove legacy `IRGenerator` stub (deleted `Include/IR/IRBuilder.{h,cpp}`)
 
 ## 3. Codegen tests / CI
 - [ ] `MemoLangTests codegen`: compile `tests/run/*.memo` + benchmarks, result must match interpreter — `tests/runner.cpp`, `CMakeLists.txt`. Done by hand on 2026-11-28 (Windows, LLVM 23.1.6, `-c` + link with `MemoLangRuntime.lib`): 16 of 17 programs give exactly the interpreter's result, runtime errors exit 1, no leaks. The exception is `run/pointer_dangling` (see "Indirect escapes" in 4): compiled code reads the dead variable instead of stopping. `MEMOLANG_USE_LLVM` now defaults to ON when LLVM 23.1 is installed

@@ -56,11 +56,11 @@ std::string FloatType::display() const {
 }
 
 std::string MatrixType::display() const {
-  std::string text = "matrix<" + Detail::displayOrUnknown(element_) + ">";
+  std::string text = "matrix<" + Detail::displayOrUnknown(element_) + ",";
   if (rows_ || cols_) {
-    text += '<';
+    text += ',';
     text += rows_ ? std::to_string(*rows_) : "?";
-    text += 'x';
+    text += ',';
     text += cols_ ? std::to_string(*cols_) : "?";
     text += '>';
   }

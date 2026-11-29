@@ -13,6 +13,10 @@ All notable changes to MemoLang. Versions follow `project(VERSION ...)` in
   although neither the interpreter nor compiled code could run it. New
   `Runtime::matequal` and `memolang_rt_matrix_equal`. Tests:
   `tests/check/matrix_equal`, `tests/run/matrix_equal`.
+- A function that returns a value must return one on every path: falling
+  off the end used to return 0 in compiled code and nothing in the
+  interpreter. A path ends with `return` or a `while true` with no `break`;
+  other conditions count as possibly false. Test: `tests/check/missing_return`.
 
 ### Added (2026-11-28)
 - Interpolated strings: `f"x = {x}, mean = {m:.2f}, {{braces}}"`. A new
