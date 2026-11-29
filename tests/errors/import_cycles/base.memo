@@ -1,0 +1,2 @@
+# Helper for tests/errors/import_cycles.memo: imported by left and right.
+def base() {}

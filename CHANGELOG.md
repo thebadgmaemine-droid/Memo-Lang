@@ -25,6 +25,18 @@ All notable changes to MemoLang. Versions follow `project(VERSION ...)` in
   `run/exception_uncaught`, `run/static_locals`; `run/pointer_dangling`
   removed (now a compile error).
 
+### Changed (2026-11-29, imports)
+- Import cycles are errors: "import cycle: a.memo -> b.memo -> a.memo",
+  reported at the import that closes the cycle (they used to be skipped
+  silently, and module-level code could then run before what it needed).
+  A file imported twice without a cycle is still merged once. Loaded file
+  names use `/` throughout.
+- Decided, unchanged for now: macros stay file-local; no namespaces or
+  `import x as y`.
+- The test runner reads `expect-error` comments in imported helper files
+  too. Test: `errors/import_cycles`; `run/imports` no longer imports itself
+  back.
+
 ### Fixed (2026-11-29, later)
 - Build broken by 2907f3c ("Nullptr"): `NoneLiteral` restored as an
   expression node kind with a forward declaration and `clone()`.
