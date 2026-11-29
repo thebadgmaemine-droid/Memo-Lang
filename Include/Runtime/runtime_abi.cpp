@@ -143,6 +143,21 @@ std::int32_t memolang_rt_matrix_equal(MemoMatrix *a, MemoMatrix *b) {
   return guarded([&] { return rt().matequal(get(a), get(b)) ? 1 : 0; });
 }
 
+void memolang_rt_check_shape(MemoMatrix *m, std::int64_t rows,
+                             std::int64_t cols, const char *type) {
+  if (!m || !m->matrix)
+    return; // A matrix variable without a value yet.
+  const auto &matrix = *m->matrix;
+  if ((rows >= 0 && matrix.rows() != rows) ||
+      (cols >= 0 && matrix.cols() != cols)) {
+    // The same text as the interpreter (Interpreter::convertTo).
+    std::string message = "a " + std::to_string(matrix.rows()) + "x" +
+                          std::to_string(matrix.cols()) +
+                          " matrix doesn't fit '" + type + "'";
+    memolang_rt_panic(message.c_str());
+  }
+}
+
 void memolang_rt_retain(MemoMatrix *m) {
   if (m)
     ++m->refs;

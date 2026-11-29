@@ -1,0 +1,37 @@
+# for / case / none / is / in at run time. main() returns how many checks
+# passed. Compiled code gives the same result (see STATUS 3).
+# expect-result: 11
+
+int g = 0;
+def classify(int x) -> str {
+    case x {
+        0 { return "zero"; }
+        1, 2, 3 { return "small"; }
+        -1 { return "minus one"; }
+        else { return "other"; }
+    }
+}
+def main() -> int {
+    int score = 0;
+    int sum = 0;
+    for i in range(5) { sum += i; }                 # 0+1+2+3+4
+    if sum == 10 { score++; }
+    sum = 0;
+    for i in range(10, 0, -3) { sum += i; }         # 10+7+4+1
+    if sum == 22 { score++; }
+    for i in range(3) { i = 100; sum++; }           # assigning i doesn't change the loop
+    if sum == 25 { score++; }
+    for i in range(100) { if i == 4 { break; } g = i; }
+    if g == 3 { score++; }
+    if 4 in range(0, 10, 2) and 5 not in range(0, 10, 2) and -3 in range(0, -10, -3) { score++; }
+    if not (10 in range(10)) { score++; }
+    if classify(0) == "zero" and classify(2) == "small" and classify(-1) == "minus one" and classify(9) == "other" { score++; }
+    case true { false { score = 0; } true { score++; } }
+    int* p = none;
+    if p is none and not (p is not none) { score++; }
+    p = &g;
+    if p is &g and p is not none { score++; }
+    for i in range(9223372036854775805, 9223372036854775807) { sum++; }   # no overflow
+    if sum == 27 { score++; }
+    return score;
+}

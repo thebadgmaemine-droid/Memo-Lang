@@ -97,6 +97,12 @@ public:
   declaredSymbol(const DeclareVar &decl) const;
   [[nodiscard]] const std::vector<SymbolId> &
   parameterSymbols(const FunctionDef &function) const MEMOLANG_LIFETIMEBOUND;
+  // The loop variable a `for` declares (2026-11-29).
+  [[nodiscard]] std::optional<SymbolId> forVariable(const ForStmt &loop) const;
+  // True if `expr` calls the built-in range(): range(n), range(a, b) or
+  // range(a, b, step). Semantic analysis allows it only as a `for` iterable
+  // and on the right of `in` / `not in`, so later passes find it only there.
+  [[nodiscard]] bool isRangeCall(const Expr &expr) const;
 
   // One line per symbol, for --dump-symbols and debugging.
   [[nodiscard]] std::string dumpSymbolTable() const;
@@ -120,14 +126,24 @@ private:
   void analyzeDeclareVar(const DeclareVar &decl);
   void analyzeAssign(const AssignStmt &assign);
   void analyzeReturn(const ReturnStmt &ret);
+  void analyzeFor(const ForStmt &loop);
+  void analyzeCase(const CaseStmt &stmt);
   void checkCondition(const Expr &condition, std::string_view what);
   // The type of something that can be assigned to or have its address taken
   // (a variable or `*pointer`), or errorType() after reporting why not.
   // `action` completes "cannot ...": "assign to", "take the address of".
   const Type *checkLValue(const Expr &target, std::string_view action);
   // If `value` is `&x` with x a local or parameter, x's symbol; else null.
-  // Only the direct form: `q = &x; return q;` isn't caught.
+  // The direct form; `q = &x; return q;` goes through the escape checks below.
   [[nodiscard]] const Symbol *addressedLocal(const Expr &value) const MEMOLANG_LIFETIMEBOUND;
+
+  // Indirect escapes (2026-11-29): `q = &x; return q;` and `g = q` with g a
+  // global. Each pointer variable records what it is given (locals by `&x`,
+  // other pointer variables); returns and stores into globals are checked
+  // when the function's body is done. See checkEscapes() in sema.cpp.
+  void recordPointerAssign(std::uint32_t pointer, const Expr &value);
+  void recordEscapeCheck(const Expr &value, std::string global);
+  void checkEscapes(FunctionContext &context);
 
   // Expressions
   const Type *inferName(const NameExpr &name);
@@ -139,6 +155,12 @@ private:
                           const Type *rhs);
   const Type *inferMatMulDimensions(const MatrixType &mat);
   const Type *inferCall(const CallExpr &call);
+  // range(...)'s element type: the common type of its integer arguments.
+  const Type *inferRange(const CallExpr &call,
+                         const std::vector<const Type *> &argTypes);
+  // Infers `expr` where a range() call is allowed (a `for` iterable, the
+  // right side of `in`).
+  const Type *inferAllowingRange(const Expr &expr);
   const Type *inferCast(const CastExpr &cast);
   const Type *commonNumericType(const Type &lhs, const Type &rhs);
 
@@ -152,6 +174,8 @@ private:
   std::vector<std::unique_ptr<Scope>> localScopes_; // Innermost last.
   std::unordered_map<const NameExpr *, SymbolId> resolutions_;
   std::unordered_map<const DeclareVar *, SymbolId> declarations_;
+  std::unordered_map<const ForStmt *, SymbolId> forVariables_;
+  bool rangeAllowed_ = false; // See inferAllowingRange().
   std::unordered_map<const FunctionDef *, std::unique_ptr<FunctionInfo>>
       functions_;
   std::unique_ptr<FunctionContext> topLevel_; // Code outside any function.

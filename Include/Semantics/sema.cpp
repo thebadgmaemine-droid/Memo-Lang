@@ -36,6 +36,9 @@
 
 #include <algorithm>
 #include <cassert>
+#include <functional>
+#include <optional>
+#include <unordered_set>
 #include <sstream>
 #include <utility>
 
@@ -152,9 +155,16 @@ bool dimensionsAgree(std::optional<std::int64_t> a,
                      std::optional<std::int64_t> b) {
   return !a || !b || *a == *b;
 }
+// Written with `if` on purpose (2026-11-29): `return a ? a : b;` was
+// miscompiled by MSVC 19.51 in Release builds when inlined into the
+// matrixType() call in checkArithmetic: two unknown dimensions came out as a
+// "known" garbage value, so `copy(r) - copy(r)` got a type like
+// matrix<float, 15, 15>. Found when the run-time shape check rejected it.
 std::optional<std::int64_t> mergeDimension(std::optional<std::int64_t> a,
                                            std::optional<std::int64_t> b) {
-  return a ? a : b;
+  if (a)
+    return a;
+  return b;
 }
 
 // An integer constant as sign + magnitude, so every value from -2^63 to
@@ -244,8 +254,19 @@ bool alwaysReturns(std::span<const std::unique_ptr<Statement>> body) {
         return true; // `while true` without `break` never ends normally.
       break;
     }
-    default:
+    case NodeKind::CaseStmt: {
+      // Returns only if there is an `else` and every arm and the `else`
+      // return; without `else` an unmatched subject falls through.
+      const auto &caseStmt = static_cast<const CaseStmt &>(*stmt);
+      bool all = caseStmt.hasElse() && alwaysReturns(caseStmt.elseBody());
+      for (const CaseArm &arm : caseStmt.arms())
+        all = all && alwaysReturns(arm.body);
+      if (all)
+        return true;
       break;
+    }
+    default:
+      break; // A `for` may run zero times, so it never counts.
     }
   }
   return false;
@@ -264,8 +285,18 @@ bool breaksOut(std::span<const std::unique_ptr<Statement>> body) {
         return true;
       break;
     }
-    default:
+    case NodeKind::CaseStmt: {
+      // A `break` in an arm leaves the enclosing loop (a case isn't a loop).
+      const auto &caseStmt = static_cast<const CaseStmt &>(*stmt);
+      if (breaksOut(caseStmt.elseBody()))
+        return true;
+      for (const CaseArm &arm : caseStmt.arms())
+        if (breaksOut(arm.body))
+          return true;
       break;
+    }
+    default:
+      break; // Nested `while` and `for` loops take their own breaks.
     }
   }
   return false;
@@ -294,6 +325,27 @@ struct SemanticAnalyzer::FunctionContext {
   const Type *inferredReturn = nullptr; // From the first `return`.
   const ReturnStmt *firstReturn = nullptr;
   int loopDepth = 0;
+
+  // Indirect escapes (checkEscapes). Statements are numbered in source
+  // order; "top level" means directly in the function body, not inside an
+  // `if`, loop or `case`, so it runs exactly once, in order.
+  std::size_t statementIndex = 0;
+  struct PointerAssign {
+    std::size_t index;
+    bool topLevel;
+    std::vector<std::uint32_t> locals;  // `&x`: x's symbol.
+    std::vector<std::uint32_t> sources; // Another pointer variable.
+  };
+  // By pointer variable, in source order.
+  std::unordered_map<std::uint32_t, std::vector<PointerAssign>> pointerAssigns;
+  struct EscapeCheck {
+    std::size_t index;
+    bool topLevel;
+    std::uint32_t pointer; // The pointer variable returned or stored.
+    const Expr *value;
+    std::string global; // Empty: a `return`; else the global stored into.
+  };
+  std::vector<EscapeCheck> escapeChecks;
 };
 
 // Opens a block scope for its lifetime.
@@ -325,6 +377,13 @@ SemanticAnalyzer::SemanticAnalyzer(TypeContext &types, DiagnosticEngine &diags)
   copy.isFunction = true;
   SymbolId copyId = addSymbol(copy);
   global_.declare("copy", copyId);
+  // range(n) / range(a, b) / range(a, b, step): only in `for` and `in`.
+  Symbol range;
+  range.name = "range";
+  range.kind = Symbol::Kind::Builtin;
+  range.isFunction = true;
+  SymbolId rangeId = addSymbol(range);
+  global_.declare("range", rangeId);
 }
 
 SemanticAnalyzer::~SemanticAnalyzer() = default;
@@ -481,6 +540,9 @@ bool SemanticAnalyzer::checkAssignment(const Type &target,
     return true;
   if (target.kind() == Type::Kind::Float && value.isNumeric())
     return true;
+  // `none` goes into any pointer: `int* p = none;`.
+  if (target.kind() == Type::Kind::Pointer && value.kind() == Type::Kind::None)
+    return true;
   const auto *targetMatrix = dynCast<MatrixType>(&target);
   const auto *valueMatrix = dynCast<MatrixType>(&value);
   if (targetMatrix && valueMatrix)
@@ -555,8 +617,15 @@ bool SemanticAnalyzer::checkComparison(BinaryOp op, const Type &lhs,
            dimensionsAgree(lm->rows(), rm->rows()) &&
            dimensionsAgree(lm->cols(), rm->cols());
   bool bothNumeric = lhs.isNumeric() && rhs.isNumeric();
+  // A pointer compares with `none` (and `none` with `none`).
+  auto pointerLike = [](const Type &t) {
+    return t.kind() == Type::Kind::Pointer || t.kind() == Type::Kind::None;
+  };
+  bool nullCheck = pointerLike(lhs) && pointerLike(rhs) &&
+                   (lhs.kind() == Type::Kind::None ||
+                    rhs.kind() == Type::Kind::None);
   if (op == BinaryOp::Eq || op == BinaryOp::Ne)
-    return bothNumeric || &lhs == &rhs;
+    return bothNumeric || &lhs == &rhs || nullCheck;
   return bothNumeric ||
          (lhs.kind() == Type::Kind::Str && rhs.kind() == Type::Kind::Str);
 }
@@ -658,6 +727,7 @@ void SemanticAnalyzer::analyzeFunctionBody(const FunctionDef &function) {
   }
   current_ = caller;
   localScopes_ = std::move(callerScopes);
+  checkEscapes(context);
 
   if (info.returnType->kind() == Type::Kind::Auto) {
     info.returnType =
@@ -706,6 +776,7 @@ void SemanticAnalyzer::analyzeBody(
 
 bool SemanticAnalyzer::analyzeStatement(const Statement &stmt) {
   std::size_t before = diagnostics_.errorCount();
+  ++current_->statementIndex;
   switch (stmt.kind()) {
   case NodeKind::ExprStmt:
     inferExpressionType(static_cast<const ExprStmt &>(stmt).expr());
@@ -759,18 +830,115 @@ bool SemanticAnalyzer::analyzeStatement(const Statement &stmt) {
     if (current_->loopDepth == 0)
       error(stmt, "'break' outside a loop");
     break;
-  // Parsed, but no later stage handles them yet: stop here rather than
-  // let the interpreter and codegen skip them silently.
   case NodeKind::ForStmt:
-    error(stmt, "'for' is not supported yet");
+    analyzeFor(static_cast<const ForStmt &>(stmt));
     break;
   case NodeKind::CaseStmt:
-    error(stmt, "'case' is not supported yet");
+    analyzeCase(static_cast<const CaseStmt &>(stmt));
     break;
   default:
     break;
   }
   return diagnostics_.errorCount() == before;
+}
+
+// for name in range(...) { body }    (2026-11-29)
+// The range is evaluated once; `name` is a fresh variable of the range's
+// element type in each iteration (assigning to it doesn't change the
+// iteration). Only range() can be iterated for now.
+void SemanticAnalyzer::analyzeFor(const ForStmt &loop) {
+  const Expr &iterable = loop.iterable();
+  const Type *element = inferAllowingRange(iterable);
+  if (!element->isError() && !isRangeCall(iterable)) {
+    error(iterable, "'for' can only iterate over range(...) for now, e.g. "
+                    "'for i in range(10)'; found " +
+                        typeName(element));
+    element = types_.errorType();
+  }
+  ScopeGuard scope(*this); // Holds the loop variable.
+  Symbol variable;
+  variable.name = loop.variable();
+  variable.type = element;
+  variable.kind = Symbol::Kind::Variable;
+  variable.isLocal = true;
+  variable.scopeDepth = static_cast<std::uint32_t>(localScopes_.size());
+  variable.location = loop.range();
+  SymbolId id = addSymbol(std::move(variable));
+  declare(loop.variable(), id, loop);
+  forVariables_[&loop] = id;
+  ++current_->loopDepth;
+  {
+    ScopeGuard body(*this);
+    analyzeBody(loop.body());
+  }
+  --current_->loopDepth;
+}
+
+// case subject { 1, 2 { ... } 3 { ... } else { ... } }    (2026-11-29)
+// The subject is an integer, bool or str; each arm value is a constant
+// (literal) of that type, at most once. The first arm with an equal value
+// runs; no fallthrough.
+void SemanticAnalyzer::analyzeCase(const CaseStmt &stmt) {
+  const Type *subject = inferExpressionType(stmt.subject());
+  Type::Kind kind = subject->kind();
+  bool validSubject = kind == Type::Kind::Int || kind == Type::Kind::Bool ||
+                      kind == Type::Kind::Str;
+  if (!subject->isError() && !validSubject)
+    error(stmt.subject(), "'case' needs an integer, bool or str subject, "
+                          "found " +
+                              typeName(subject));
+  bool checkValues = !subject->isError() && validSubject;
+
+  // Each value seen so far, as text ("3", "-1", "true", "s:abc").
+  std::vector<std::pair<std::string, const Expr *>> seen;
+  auto checkValue = [&](const Expr &value) {
+    const Type *valueType = inferExpressionType(value);
+    if (!checkValues || valueType->isError())
+      return;
+    std::optional<std::string> key;
+    if (kind == Type::Kind::Int) {
+      if (auto constant = integerConstant(value)) {
+        if (auto overflow = constantOverflow(*subject, value)) {
+          error(value, "the case subject has type " + typeName(subject) +
+                           ", " + *overflow);
+          return;
+        }
+        key = constantSpelling(*constant);
+      }
+    } else if (kind == Type::Kind::Bool &&
+               value.kind() == NodeKind::BooleanLiteral) {
+      key = static_cast<const BooleanLiteral &>(value).value() ? "true"
+                                                                : "false";
+    } else if (kind == Type::Kind::Str &&
+               value.kind() == NodeKind::StringLiteral) {
+      key = "s:" + static_cast<const StringLiteral &>(value).value();
+    }
+    if (!key) {
+      error(value, "case values must be constants of the subject's type " +
+                       typeName(subject) + ", found " +
+                       (valueType->kind() == kind ? std::string("a ") +
+                                                        "non-constant " +
+                                                        typeName(valueType)
+                                                  : typeName(valueType)));
+      return;
+    }
+    for (const auto &[previous, where] : seen)
+      if (previous == *key) {
+        error(value, "duplicate case value");
+        note(where->range(), "the same value is matched here first");
+        return;
+      }
+    seen.emplace_back(*key, &value);
+  };
+
+  for (const CaseArm &arm : stmt.arms()) {
+    for (const auto &value : arm.values)
+      checkValue(*value);
+    ScopeGuard scope(*this);
+    analyzeBody(arm.body);
+  }
+  ScopeGuard scope(*this);
+  analyzeBody(stmt.elseBody());
 }
 
 void SemanticAnalyzer::checkCondition(const Expr &condition,
@@ -813,6 +981,8 @@ void SemanticAnalyzer::analyzeDeclareVar(const DeclareVar &decl) {
   SymbolId id = addSymbol(std::move(symbol));
   declare(decl.name(), id, decl);
   declarations_[&decl] = id;
+  if (decl.init() && decl.resolvedType()->kind() == Type::Kind::Pointer)
+    recordPointerAssign(id.value, *decl.init());
 }
 
 const Type *SemanticAnalyzer::checkLValue(const Expr &target,
@@ -902,11 +1072,126 @@ void SemanticAnalyzer::analyzeAssign(const AssignStmt &assign) {
   // A global outlives every local, so it can't hold a local's address.
   if (target.kind() == NodeKind::NameExpr) {
     auto id = symbolFor(static_cast<const NameExpr &>(target));
-    if (const Symbol *local = addressedLocal(assign.value());
-        local && id && symbols_[id->value].scopeDepth == 0)
+    bool global = id && symbols_[id->value].scopeDepth == 0;
+    if (const Symbol *local = addressedLocal(assign.value()); local && global)
       error(assign.value(), "global " + targetName +
                                 " can't hold the address of local " +
                                 quoteForMessage(local->name));
+    else if (global && current_->function)
+      recordEscapeCheck(assign.value(), targetName); // `g = q`.
+    else if (id && assign.op() == AssignOp::Assign &&
+             targetType->kind() == Type::Kind::Pointer)
+      recordPointerAssign(id->value, assign.value()); // `q = &x`, `q = r`.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Indirect escapes
+// ---------------------------------------------------------------------------
+namespace {
+// What a pointer value may point to: `&x` gives x (a local or parameter);
+// a pointer variable gives whatever that variable may hold. Anything else
+// (a call, `*pp`, none) is assumed safe: a call can't return a local's
+// address (checked in the callee), and `*pp` isn't followed.
+void pointerSources(const sema::SemanticAnalyzer &sema, const Expr &value,
+                    std::vector<std::uint32_t> &locals,
+                    std::vector<std::uint32_t> &sources) {
+  if (value.kind() == NodeKind::UnaryExpr) {
+    const auto &unary = static_cast<const UnaryExpr &>(value);
+    if (unary.op() != UnaryOp::AddressOf ||
+        unary.operand().kind() != NodeKind::NameExpr)
+      return;
+    auto id = sema.symbolFor(static_cast<const NameExpr &>(unary.operand()));
+    if (id && (sema.symbol(*id).isLocal || sema.symbol(*id).isParameter))
+      locals.push_back(id->value);
+    return;
+  }
+  if (value.kind() == NodeKind::NameExpr) {
+    auto id = sema.symbolFor(static_cast<const NameExpr &>(value));
+    if (id && sema.symbol(*id).type &&
+        sema.symbol(*id).type->kind() == Type::Kind::Pointer)
+      sources.push_back(id->value);
+  }
+}
+} // namespace
+
+void SemanticAnalyzer::recordPointerAssign(std::uint32_t pointer,
+                                           const Expr &value) {
+  if (!current_->function)
+    return; // Module level: there are no locals to point to.
+  FunctionContext::PointerAssign assign{current_->statementIndex,
+                                        localScopes_.size() == 1, {}, {}};
+  pointerSources(*this, value, assign.locals, assign.sources);
+  current_->pointerAssigns[pointer].push_back(std::move(assign));
+}
+
+void SemanticAnalyzer::recordEscapeCheck(const Expr &value,
+                                         std::string global) {
+  if (value.kind() != NodeKind::NameExpr)
+    return; // `&x` is reported directly; other values can't hold a local.
+  auto id = symbolFor(static_cast<const NameExpr &>(value));
+  if (!id || !symbols_[id->value].type ||
+      symbols_[id->value].type->kind() != Type::Kind::Pointer)
+    return;
+  current_->escapeChecks.push_back({current_->statementIndex,
+                                    localScopes_.size() == 1, id->value,
+                                    &value, std::move(global)});
+}
+
+// Runs when the function's body is done, so a loop that assigns a pointer
+// after reading it (the next iteration sees the new value) is covered.
+// For a check at the top level of the function, the last top-level
+// assignment before it replaces everything earlier, and nothing after it
+// counts: `q = &x; q = &g; return q;` is fine. Inside an `if` or a loop
+// every assignment counts. Pointers copied from other pointers (`q = r`)
+// count all of r's assignments. One error per returned/stored pointer.
+void SemanticAnalyzer::checkEscapes(FunctionContext &context) {
+  if (context.escapeChecks.empty())
+    return;
+  std::unordered_set<std::uint32_t> visited;
+  std::vector<std::uint32_t> found;
+  // Everything `pointer` may hold; with `before`, as of a top-level
+  // statement with that index.
+  std::function<void(std::uint32_t, std::optional<std::size_t>)> collect =
+      [&](std::uint32_t pointer, std::optional<std::size_t> before) {
+        if (!visited.insert(pointer).second)
+          return;
+        auto it = context.pointerAssigns.find(pointer);
+        if (it == context.pointerAssigns.end())
+          return;
+        const auto &assigns = it->second;
+        std::size_t from = 0;
+        if (before)
+          for (std::size_t i = 0; i < assigns.size(); ++i)
+            if (assigns[i].topLevel && assigns[i].index < *before)
+              from = i;
+        for (std::size_t i = from; i < assigns.size(); ++i) {
+          if (before && assigns[i].index >= *before)
+            continue; // Runs after the check.
+          found.insert(found.end(), assigns[i].locals.begin(),
+                       assigns[i].locals.end());
+          for (std::uint32_t source : assigns[i].sources)
+            collect(source, std::nullopt);
+        }
+      };
+  std::string function = quoteForMessage(context.function->name());
+  for (const auto &check : context.escapeChecks) {
+    visited.clear();
+    found.clear();
+    collect(check.pointer, check.topLevel
+                               ? std::optional<std::size_t>(check.index)
+                               : std::nullopt);
+    if (found.empty())
+      continue;
+    std::string pointer = quoteForMessage(symbols_[check.pointer].name);
+    std::string local = quoteForMessage(symbols_[found.front()].name);
+    if (check.global.empty())
+      error(*check.value, "returning " + pointer + ", which may hold the "
+                          "address of local " + local + ", from " + function);
+    else
+      error(*check.value, "global " + check.global +
+                              " can't hold the address of local " + local +
+                              " (" + pointer + " may hold it)");
   }
 }
 
@@ -920,11 +1205,14 @@ void SemanticAnalyzer::analyzeReturn(const ReturnStmt &ret) {
   std::string function = quoteForMessage(context.function->name());
   const Type *declared = context.declaredReturn;
   // The local's storage ends when the function returns.
-  if (ret.value())
+  if (ret.value()) {
     if (const Symbol *local = addressedLocal(*ret.value()))
       error(*ret.value(), "returning the address of local " +
                               quoteForMessage(local->name) + " from " +
                               function);
+    else
+      recordEscapeCheck(*ret.value(), {}); // `return q;` (checkEscapes).
+  }
   if (declared->kind() == Type::Kind::Auto) {
     const Type *type = value ? value : types_.voidType();
     if (!context.inferredReturn) {
@@ -1037,6 +1325,9 @@ const Type *SemanticAnalyzer::inferExpressionType(const Expr &expr) {
     break;
   case NodeKind::BooleanLiteral:
     type = types_.boolType();
+    break;
+  case NodeKind::NoneLiteral:
+    type = types_.noneType();
     break;
   case NodeKind::UnaryExpr:
     type = inferUnary(static_cast<const UnaryExpr &>(expr));
@@ -1168,7 +1459,10 @@ const Type *SemanticAnalyzer::inferBinary(const BinaryExpr &binary) {
     spine.push_back(static_cast<const BinaryExpr *>(&spine.back()->lhs()));
   const Type *lhs = inferExpressionType(spine.back()->lhs());
   for (auto it = spine.rbegin(); it != spine.rend(); ++it) {
-    const Type *rhs = inferExpressionType((*it)->rhs());
+    BinaryOp op = (*it)->op();
+    const Type *rhs = op == BinaryOp::In || op == BinaryOp::NotIn
+                          ? inferAllowingRange((*it)->rhs())
+                          : inferExpressionType((*it)->rhs());
     lhs = combineBinary(**it, lhs, rhs);
     (*it)->setResolvedType(lhs);
   }
@@ -1231,11 +1525,39 @@ const Type *SemanticAnalyzer::combineBinary(const BinaryExpr &binary,
                       typeName(lhs) + " and " + typeName(rhs));
     return types_.errorType();
   case BinaryOp::Is:
-  case BinaryOp::IsNot:
+  case BinaryOp::IsNot: {
+    // Identity: do two pointers point to the same variable? `p is none` is
+    // the null check. Values compare with `==`.
+    auto pointerLike = [](const Type *t) {
+      return t->kind() == Type::Kind::Pointer || t->kind() == Type::Kind::None;
+    };
+    if (pointerLike(lhs) && pointerLike(rhs) &&
+        (lhs == rhs || lhs->kind() == Type::Kind::None ||
+         rhs->kind() == Type::Kind::None))
+      return types_.boolType();
+    error(binary, "'" + spelling + "' compares pointers (and none), found " +
+                      typeName(lhs) + " and " + typeName(rhs) +
+                      "; use '==' to compare values");
+    return types_.errorType();
+  }
   case BinaryOp::In:
   case BinaryOp::NotIn:
-    error(binary, "operator '" + spelling + "' is not supported yet");
-    return types_.errorType();
+    // `x in range(a, b, step)`: is x one of the values the range produces?
+    if (!isRangeCall(binary.rhs())) {
+      error(binary.rhs(), "'" + spelling + "' needs a range on its right, "
+                          "e.g. 'x in range(1, 10)'; found " +
+                              typeName(rhs));
+      return types_.errorType();
+    }
+    if (lhs->kind() != Type::Kind::Int ||
+        (static_cast<const IntType *>(lhs)->bits() == 64 &&
+         !static_cast<const IntType *>(lhs)->isSigned())) {
+      error(binary.lhs(), "'" + spelling + "' tests an integer against a "
+                          "range, found " +
+                              typeName(lhs));
+      return types_.errorType();
+    }
+    return types_.boolType();
   }
   return types_.errorType();
 }
@@ -1265,6 +1587,8 @@ const Type *SemanticAnalyzer::inferMatMul(const BinaryExpr &binary,
 }
 
 const Type *SemanticAnalyzer::inferCall(const CallExpr &call) {
+  // Only this call may be a range(); its arguments may not.
+  bool rangeHere = std::exchange(rangeAllowed_, false);
   // Arguments are always checked, so mistakes inside them are reported.
   std::vector<const Type *> argTypes;
   for (const auto &arg : call.args())
@@ -1288,6 +1612,14 @@ const Type *SemanticAnalyzer::inferCall(const CallExpr &call) {
   resolutions_[&name] = *id;
   const Symbol &symbol = symbols_[id->value];
 
+  if (symbol.kind == Symbol::Kind::Builtin && symbol.name == "range") {
+    if (!rangeHere) {
+      error(call, "range() can only be used in 'for x in range(...)' or "
+                  "'x in range(...)'");
+      return types_.errorType();
+    }
+    return inferRange(call, argTypes);
+  }
   if (symbol.kind == Symbol::Kind::Builtin) { // copy(x)
     if (argTypes.size() != 1 || !call.paramNames().empty()) {
       error(call, "copy() takes exactly one argument");
@@ -1356,6 +1688,66 @@ const Type *SemanticAnalyzer::inferCall(const CallExpr &call) {
                      ", " + *overflow);
   }
   return functionReturnType(function, call);
+}
+
+const Type *SemanticAnalyzer::inferAllowingRange(const Expr &expr) {
+  rangeAllowed_ = true;
+  const Type *type = inferExpressionType(expr); // inferCall clears the flag.
+  rangeAllowed_ = false;
+  return type;
+}
+
+// range(n) is 0, 1, ..., n-1; range(a, b) is a, ..., b-1; range(a, b, step)
+// counts by `step`, down when it is negative (as in Python). Integer
+// arguments only, and not u64: the loop and `in` work in 64-bit signed
+// arithmetic. A step of 0 is an error (at run time if it isn't a constant).
+const Type *SemanticAnalyzer::inferRange(
+    const CallExpr &call, const std::vector<const Type *> &argTypes) {
+  if (argTypes.empty() || argTypes.size() > 3 || !call.paramNames().empty()) {
+    error(call, "range() takes 1 to 3 positional arguments: range(n), "
+                "range(a, b) or range(a, b, step)");
+    return types_.errorType();
+  }
+  const Type *element = nullptr;
+  for (std::size_t i = 0; i < argTypes.size(); ++i) {
+    const Type *arg = argTypes[i];
+    if (arg->isError())
+      return types_.errorType();
+    const auto *intType = dynCast<IntType>(arg);
+    if (!intType || (intType->bits() == 64 && !intType->isSigned())) {
+      error(*call.args()[i], "range() needs integer arguments (not u64), "
+                             "found " +
+                                 typeName(arg));
+      return types_.errorType();
+    }
+    element = element ? commonNumericType(*element, *arg) : arg;
+  }
+  if (argTypes.size() == 3)
+    if (auto step = integerConstant(*call.args()[2]);
+        step && step->magnitude == 0) {
+      error(*call.args()[2], "range() step can't be 0");
+      return types_.errorType();
+    }
+  return element;
+}
+
+bool SemanticAnalyzer::isRangeCall(const Expr &expr) const {
+  if (expr.kind() != NodeKind::CallExpr)
+    return false;
+  const Expr &callee = static_cast<const CallExpr &>(expr).callee();
+  if (callee.kind() != NodeKind::NameExpr)
+    return false;
+  auto id = symbolFor(static_cast<const NameExpr &>(callee));
+  return id && symbols_[id->value].kind == Symbol::Kind::Builtin &&
+         symbols_[id->value].name == "range";
+}
+
+std::optional<SymbolId>
+SemanticAnalyzer::forVariable(const ForStmt &loop) const {
+  auto it = forVariables_.find(&loop);
+  if (it == forVariables_.end())
+    return std::nullopt;
+  return it->second;
 }
 
 const Type *SemanticAnalyzer::inferCast(const CastExpr &cast) {

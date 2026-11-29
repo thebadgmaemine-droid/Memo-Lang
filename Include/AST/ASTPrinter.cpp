@@ -224,6 +224,7 @@ public:
   void visit(const BooleanLiteral &n) override {
     indent() << "Boolean " << (n.value() ? "true" : "false") << '\n';
   }
+  void visit(const NoneLiteral &) override { indent() << "None\n"; }
   void visit(const UnaryExpr &n) override {
     indent() << "Unary " << unaryOpSpelling(n.op()) << '\n';
     child(n.operand());

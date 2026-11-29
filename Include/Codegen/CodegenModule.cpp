@@ -86,6 +86,7 @@ llvm::Type *CodegenModule::lowerType(const Type *type) {
   case Type::Kind::Str:    // const char *
   case Type::Kind::Matrix: // MemoMatrix *
   case Type::Kind::Pointer: // *
+  case Type::Kind::None:    // `none`: a null pointer.
     return llvm::PointerType::getUnqual(context_);
   default:
     return nullptr; // Error, Auto, Function, Pointer, Generic, Vector.
@@ -394,6 +395,10 @@ llvm::FunctionCallee CodegenModule::runtime(RuntimeFn fn) {
   case RuntimeFn::MatrixEqual:
     name = "memolang_rt_matrix_equal";
     signature = type(i32, {ptr, ptr});
+    break;
+  case RuntimeFn::CheckShape:
+    name = "memolang_rt_check_shape";
+    signature = type(voidTy, {ptr, i64, i64, ptr});
     break;
   }
   llvm::Function *function = llvm::Function::Create(

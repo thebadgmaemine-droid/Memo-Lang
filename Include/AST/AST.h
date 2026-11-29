@@ -42,6 +42,7 @@ class FloatLiteral;
 class StringLiteral;
 class InterpolatedString;
 class BooleanLiteral;
+class NoneLiteral;
 class UnaryExpr;
 class BinaryExpr;
 class CallExpr;
@@ -71,6 +72,7 @@ enum class NodeKind {
   StringLiteral,
   InterpolatedString,
   BooleanLiteral,
+  NoneLiteral,
   UnaryExpr,
   BinaryExpr,
   CallExpr,
@@ -230,6 +232,7 @@ public:
   virtual void visit(const StringLiteral &) = 0;
   virtual void visit(const InterpolatedString &) = 0;
   virtual void visit(const BooleanLiteral &) = 0;
+  virtual void visit(const NoneLiteral &) = 0;
   virtual void visit(const UnaryExpr &) = 0;
   virtual void visit(const BinaryExpr &) = 0;
   virtual void visit(const CallExpr &) = 0;
@@ -526,6 +529,20 @@ public:
 
 private:
   bool value_;
+};
+
+// `none`: the null pointer. Its type converts to any pointer type
+// (TypeContext::noneType); following it is a run-time error. 2026-11-29.
+class NoneLiteral final : public Expr {
+public:
+  NoneLiteral() : Expr(NodeKind::NoneLiteral) {}
+
+  [[nodiscard]] std::unique_ptr<Expr> clone() const override {
+    auto c = std::make_unique<NoneLiteral>();
+    c->setRange(range());
+    return c;
+  }
+  void accept(Visitor &v) const override { v.visit(*this); }
 };
 
 

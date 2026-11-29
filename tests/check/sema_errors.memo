@@ -76,7 +76,7 @@ def operators() {
     bool b = 1 and true;          # expect-error: 14: 'and' needs 'bool' operands, found 'int' and 'bool'
     bool c = 1 < "s";             # expect-error: 14: cannot compare 'int' and 'str' with '<'
     int d = 1.5 & 2;              # expect-error: 13: '&' needs integer operands, found 'float' and 'int'
-    bool e = 1 in 2;              # expect-error: 14: operator 'in' is not supported yet
+    bool e = 1 in 2;              # expect-error: 19: 'in' needs a range on its right, e.g. 'x in range(1, 10)'; found 'int'
     bool f = not 1;               # expect-error: 14: invalid operand to 'not': 'int'
 }
 

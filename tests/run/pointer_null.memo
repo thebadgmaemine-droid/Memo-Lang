@@ -1,5 +1,5 @@
 # A pointer declared without a value points nowhere; following it is an error.
-# expect-runtime-error: dereferencing a pointer that was never given a value
+# expect-runtime-error: dereferencing a null pointer (none, or a pointer never given a value)
 
 def main() -> int {
     int* p;

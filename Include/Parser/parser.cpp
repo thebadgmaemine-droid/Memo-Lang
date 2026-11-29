@@ -1261,9 +1261,8 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
     return make<SizeOfExpr>(loc, std::move(target));
   }
   case TokenKind::TOK_NONE:
-    error(tok_.range(), "'none' is not supported yet");
     consume();
-    return nullptr;
+    return make<NoneLiteral>(loc);
   case TokenKind::UNKNOWN_TOKEN_SYNTAX_ERROR:
     consume(); // The lexer already reported it.
     return nullptr;

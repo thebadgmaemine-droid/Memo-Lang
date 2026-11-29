@@ -98,7 +98,13 @@ private:
   void analyzeBody(std::span<const std::unique_ptr<Statement>> body,
                    Flow &flow);
   void analyzeStatement(const Statement &stmt, Flow &flow);
-  void analyzeWhile(const WhileStmt &loop, Flow &flow);
+  // `while` (condition = its condition) and `for` (condition = null; the
+  // range was evaluated before the loop): the body runs any number of times.
+  void analyzeLoop(const Statement &loop, const Expr *condition,
+                   std::span<const std::unique_ptr<Statement>> body,
+                   Flow &flow);
+  // `case`: like an `if` with one branch per arm (and the `else`).
+  void analyzeCase(const CaseStmt &stmt, Flow &flow);
   void evaluate(const Expr &expr, Flow &flow);
   void use(const NameExpr &name, Flow &flow);
   void consume(const Expr &operand, const Node &consumer, Flow &flow);
@@ -123,7 +129,7 @@ private:
   // Loop results by loop and entry state. Without this, every round of every
   // enclosing loop re-analyzed the nested loops: exponential in the nesting
   // depth (100 nested loops never finished).
-  std::unordered_map<const WhileStmt *, std::vector<LoopResult>> loopCache_;
+  std::unordered_map<const Statement *, std::vector<LoopResult>> loopCache_;
   std::unordered_set<const Expr *> consumed_;
   std::vector<std::vector<Flow>> breakFlows_; // One list per enclosing loop.
 };

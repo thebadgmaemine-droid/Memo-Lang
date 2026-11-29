@@ -22,7 +22,7 @@ rows, for comparing runs or making charts). Those files are written by
 - **No speed result yet.** CPU times vary up to 3.7× between runs of the
   same code. Speed has to be measured on a GPU, which needs the cuBLAS runtime
   and an NVIDIA GPU (see `docs/gpu-runtime.md`).
-- **All 54 automated tests pass** (Release and Debug, Windows MSVC; CI also
+- **All 63 automated tests pass** (Release and Debug, Windows MSVC; CI also
   runs Linux GCC).
 
 ## 1. Peak matrix memory (MiB)
@@ -111,7 +111,7 @@ part of the total.
 
 ## 5. Tests
 
-54 automated tests (`ctest`), all passing on 2026-11-28 (36 on 2026-11-23,
+63 automated tests (`ctest`), all passing on 2026-11-29 (36 on 2026-11-23,
 when the benchmarks above were run; the new tests cover language features,
 not the matrix runtime).
 
@@ -119,9 +119,9 @@ not the matrix runtime).
 |---|---:|---|
 | `ast/` | 9 | The parser builds exactly the expected tree |
 | `tokens/` | 5 | The lexer produces exactly the expected tokens |
-| `errors/` | 8 | Lexer and syntax errors: 76 deliberate mistakes, each reported once (including macros, `for`/`case`, matrix shapes, f-strings, imports) |
-| `check/` | 10 | Semantic and destructive analysis: 82 deliberate errors (types, pointers, constants that don't fit their type, f-string values, 9 use-after-consume cases), and valid programs accepted with no errors |
-| `run/` | 13 | Programs give the expected result in both modes, with no leaks: arithmetic, matrices, signed and unsigned integers, inferred return types, pointers (including null and dangling), macros, f-strings, imports, a shape mismatch caught at run time |
+| `errors/` | 8 | Lexer and syntax errors: 75 deliberate mistakes, each reported once (including macros, `for`/`case`, matrix shapes, f-strings, imports) |
+| `check/` | 15 | Semantic and destructive analysis: 122 deliberate errors (types, pointers and pointer escapes, matrix shapes, for/case, constants that don't fit their type, f-string values, 9 use-after-consume cases), and valid programs accepted with no errors |
+| `run/` | 17 | Programs give the expected result in both modes, with no leaks: arithmetic, matrices, signed and unsigned integers, inferred return types, pointers (including null and dangling), macros, f-strings, imports, for/case/none, matrix shapes and ==, a shape mismatch caught at run time |
 | `benchmarks/` | 4 | The benchmark programs give the same result in both modes, with no leaks |
 | `stress` | 1 | 36 extreme inputs (100,000-deep nesting, 1 MB lines, 10,000-term chains) |
 | `fuzz` | 1 | 9,000 random inputs: no crash, no hang, same result twice |

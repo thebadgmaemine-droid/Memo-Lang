@@ -5,6 +5,37 @@ All notable changes to MemoLang. Versions follow `project(VERSION ...)` in
 
 ## [Unreleased]
 
+### Added (2026-11-29)
+- `for i in range(...)` and `case x { 1, 2 { } else { } }` through every
+  stage (sema, destructive analysis, interpreter, codegen). Built-in
+  `range(n)`, `range(a, b)`, `range(a, b, step)`, usable only in `for` and
+  with `in`; the range is evaluated once, the loop variable is fresh each
+  iteration, and the loop stops before its counter would overflow. `case`
+  takes an integer, bool or str subject and constant, non-duplicate values.
+- `none`, the null pointer (type `none`: converts to and compares with any
+  pointer). The null-dereference message is now "dereferencing a null pointer
+  (none, or a pointer never given a value)".
+- `is` / `is not` (pointer identity, `p is none`) and `in` / `not in`
+  (`x in range(a, b, step)`).
+- Matrix shapes are enforced at run time too: a matrix whose shape was only
+  known when running must fit the shaped type it is stored into ("a 3x3
+  matrix doesn't fit 'matrix<float, 2, 2>'"), in the interpreter and in
+  compiled code (`memolang_rt_check_shape`).
+- Indirect escapes are compile errors: `q = &x; return q;` and storing such
+  a pointer into a global, through pointer chains, branches and loops.
+- Tests: `check/for_case`, `check/for_case_consume`, `check/matrix_shapes`,
+  `check/pointer_escapes`, `run/for_case`, `run/matrix_shapes`,
+  `run/matrix_shape_mismatch`; `check/for_case_unsupported` removed;
+  `run/pointer_dangling` now escapes through a parameter (sema catches the
+  old form).
+
+### Fixed (2026-11-29)
+- `copy(a) - copy(b)` on unshaped matrices got a random shape in MSVC
+  Release builds: `return a ? a : b;` on `std::optional` was miscompiled
+  when inlined (`mergeDimension`, now written with `if`).
+- Matrix types print as written: `matrix<float>`, `matrix<float, 2, 3>`
+  (472fd7b left `matrix<float,`).
+
 ### Added (2026-11-28)
 - `==` / `!=` on matrices: equal means the same element type, shape and
   values (elements compare as floats, so NaN is unequal; different shapes are

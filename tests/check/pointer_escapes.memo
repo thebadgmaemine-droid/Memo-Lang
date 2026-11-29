@@ -1,0 +1,20 @@
+# Indirect escapes (2026-11-29): a local's address can't leave its function
+# through `return` or a global, also via other pointer variables, a branch or
+# a later loop iteration. Safe cases at the end must give no error.
+int g = 1;
+int* keep = none;
+def direct_via_var() -> int* { int x = 5; int* q = &x; return q; }   # expect-error: 63: returning 'q', which may hold the address of local 'x', from 'direct_via_var'
+def chain() -> int* { int x = 5; int* q = &x; int* r = q; return r; }   # expect-error: 66: returning 'r', which may hold the address of local 'x', from 'chain'
+def param_addr(int p) -> int* { int* q = &p; return q; }   # expect-error: 53: returning 'q', which may hold the address of local 'p', from 'param_addr'
+def to_global() { int x = 5; int* q = &x; keep = q; }   # expect-error: 50: global 'keep' can't hold the address of local 'x' ('q' may hold it)
+def in_branch(bool c) -> int* { int x = 5; int* q = &g; if c { q = &x; } return q; }   # expect-error: 81: returning 'q', which may hold the address of local 'x', from 'in_branch'
+def loop_later(int n) -> int* {
+    int x = 5; int* q = &g;
+    while n > 0 { if n == 1 { return q; } q = &x; n--; }   # expect-error: 38: returning 'q', which may hold the address of local 'x', from 'loop_later'
+    return &g;
+}
+def reassigned() -> int* { int x = 5; int* q = &x; q = &g; return q; }
+def overwritten_branch(bool c) -> int* { int x = 5; int* q = &g; if c { q = &x; } q = &g; return q; }
+def global_only() -> int* { int* q = &g; return q; }
+def passthrough(int* p) -> int* { int* q = p; return q; }
+def none_ptr() -> int* { int* q = none; return q; }

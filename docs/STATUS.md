@@ -18,20 +18,22 @@ Files: `Include/Codegen/CodegenFunction.cpp`, `CodegenModule.cpp`
 - [ ] Use `Linker` for per-file modules (implemented, never called) — `Codegen/Linker.{h,cpp}`, `ModuleBuilder.cpp`. Not needed for `import`, which merges files at the AST level (`Driver/ModuleLoader.cpp`); only for separate compilation
 
 ## 3. Codegen tests / CI
-- [ ] `MemoLangTests codegen`: compile `tests/run/*.memo` + benchmarks, result must match interpreter — `tests/runner.cpp`, `CMakeLists.txt`. Done by hand on 2026-11-28 (Windows, LLVM 23.1.6, `-c` + link with `MemoLangRuntime.lib`): 16 of 17 programs give exactly the interpreter's result, runtime errors exit 1, no leaks. The exception is `run/pointer_dangling` (see "Indirect escapes" in 4): compiled code reads the dead variable instead of stopping. `MEMOLANG_USE_LLVM` now defaults to ON when LLVM 23.1 is installed
+- [ ] `MemoLangTests codegen`: compile `tests/run/*.memo` + benchmarks, result must match interpreter — `tests/runner.cpp`, `CMakeLists.txt`. Done by hand (Windows, LLVM 23.1.6, `-c` + link with `MemoLangRuntime.lib`), last on 2026-11-29: 20 of 21 programs give exactly the interpreter's result, runtime errors exit 1, no leaks. The exception is `run/pointer_dangling` (see "Escapes the checker can't see" in 4): compiled code reads the dead variable instead of stopping. `MEMOLANG_USE_LLVM` now defaults to ON when LLVM 23.1 is installed
 
 ## 4. Language / front-end gaps
 - [x] Missing-return check on non-void functions (2026-11-29): every path must end in `return` or a `while true` with no `break` out of it — `Semantics/sema.cpp`; test `check/missing_return`
-- [ ] Matrix shapes in syntax (`matrix<float, R, C>`) + compile-time `@` check — `Parser/parser.cpp`, `Types/Typecontext.cpp`, `Semantics/sema.cpp`
+- [x] Matrix shapes (`matrix<float, R, C>`) (2026-11-29): parsed and checked at compile time wherever both shapes are known (`@`, `+`/`-`, `==`, declarations, arguments, returns); a matrix whose shape is only known at run time (e.g. from `random_matrix`) is checked when it goes into a shaped type: "a 3x3 matrix doesn't fit 'matrix<float, 2, 2>'" (`Interpreter::convertTo`, `memolang_rt_check_shape`). Types print as written (`matrix<float, 2, 3>`). Also fixed: an MSVC Release miscompile of `mergeDimension` gave unshaped `a - b` a garbage shape — tests `check/matrix_shapes`, `run/matrix_shapes`, `run/matrix_shape_mismatch`
 - [ ] Byte / regex strings — `Lex/lexer.cpp`, `Lex/tokenkind.h`
-else { } ` (`CaseStmt`); C-style `for (...)` gets its own error — `Parser/parser.cpp`, `AST/AST.h`; tests `ast/for_case`, `errors/for_case`
-- [ ] `for` / `case` in sema (now "not supported yet"), destructive analysis, interpreter, codegen. `for` needs something to iterate (a range type or `range(n)`); `case` rules: constant arm values of the subject's type, no duplicates, no matrix subject — `Semantics/sema.cpp`, `Analysis/destructive.cpp`, `Interp/interpreter.cpp`, `Codegen/CodegenFunction.cpp`
+- [x] Parser + AST: `for name in expr { }` (`ForStmt`) and `case x { 1, 2 { } else { } }` (`CaseStmt`); C-style `for (...)` gets its own error — `Parser/parser.cpp`, `AST/AST.h`; tests `ast/for_case`, `errors/for_case`
+- [x] `for` / `case` everywhere (2026-11-29). `for i in range(n)` / `range(a, b)` / `range(a, b, step)` (built-in `range`, Python's meaning; integer arguments, not u64; step 0 is an error); the range is evaluated once, `i` is a fresh variable each iteration, and the loop stops before the counter would overflow. `case`: integer, bool or str subject; arm values are constants of that type, no duplicates; first match runs, no fallthrough; `break` in an arm leaves the enclosing loop. Destructive analysis treats `for` like `while` and `case` like `if`; the missing-return check counts a `case` with `else` whose arms all return — `Semantics/sema.cpp`, `Analysis/destructive.cpp`, `Interp/interpreter.cpp`, `Codegen/CodegenFunction.cpp`; tests `check/for_case`, `check/for_case_consume`, `run/for_case`
 - [ ] Imports: macros don't cross files; no namespaces/`import x as y`; in an import cycle the file reached second runs first
-- [ ] Parser: `try`/`catch`/`throw`, `none` — `Parser/parser.cpp`, `AST/AST.h`
-- [ ] Sema: `is`, `is not`, `in`, `not in` — `Semantics/sema.cpp`
+- [x] `none` (2026-11-29): the null pointer literal, type `none`, converts to any pointer and compares with any pointer; following it is a run-time error ("dereferencing a null pointer (none, or a pointer never given a value)") — tests `check/for_case`, `run/for_case`, `run/pointer_null`
+- [ ] Parser: `try`/`catch`/`throw` — `Parser/parser.cpp`, `AST/AST.h`
+- [x] `is` / `is not` (pointer identity: `p is none`; other types must use `==`) and `in` / `not in` (`x in range(a, b, step)`, an integer against a range) (2026-11-29) — `Semantics/sema.cpp`, interpreter, codegen; tests `check/for_case`, `run/for_case`
 - [ ] `LambdaExpr` — `AST/AST.h:60` (macros are expanded before parsing, so no `MacroDef` node is needed; see 4b)
-- [ ] Indirect escapes (`q = &x; return q;`) need a flow pass; the interpreter catches them at run time, compiled code doesn't — `Semantics/sema.{h,cpp}`
-- [ ] Null pointer literal (`none`); static locals (re-initialized every call today, so the escape check on them is correct for now)
+- [x] Indirect escapes (2026-11-29): `q = &x; return q;`, `g = q` with g a global, through chains of pointer variables, branches and later loop iterations (`checkEscapes`, run when a function's body is done). A top-level reassignment clears earlier ones (`q = &x; q = &g; return q;` is fine) — `Semantics/sema.cpp`; test `check/pointer_escapes`
+- [ ] Escapes the checker can't see: through `*pp = &x`, or through another function's parameter (`stash(&x)` storing it in a global). The interpreter catches them when the pointer is followed; compiled code doesn't — test `run/pointer_dangling`
+- [ ] Static locals (re-initialized every call today, so the escape check on them is correct for now)
 
 
 ## 5. GPU runtime (plan: `docs/gpu-runtime.md` §6)

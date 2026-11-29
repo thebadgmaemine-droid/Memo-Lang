@@ -63,7 +63,6 @@ def unsupported() {
         i;
     }
     import foo;                 # expect-error: 5: 'import' is only allowed at the top level of a file
-    int n = none;               # expect-error: 13: 'none' is not supported yet
 }
 
 def no_closing_paren_in_if(int x) {

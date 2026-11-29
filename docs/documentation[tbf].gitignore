@@ -93,7 +93,14 @@ unary -  +  ~  ++  --
 pointer prefix &  *  (so *p ** 2 is (*p) ** 2, and -*p is -(*p))
 14
 call f(x), cast x as float, postfix ++ --  (so *f() is *(f()), and *p as float is *(p as float): write (*p) as float)
-The lexer recognizes for, try, catch, throw, case and none, but they aren't supported yet (for and case parse, then semantic analysis rejects them). Semantic analysis also rejects is, is not, in and not in.
+The lexer recognizes try, catch and throw, but they aren't supported yet.
+Loops and case (2026-11-29)
+for i in range(10) { }   for i in range(a, b) { }   for i in range(10, 0, -2) { }
+range(...) works like Python's (integers, not u64; a step of 0 is an error) and can only be used in a for or with in. The range is evaluated once; i is a new variable each iteration, so changing it doesn't change the loop.
+case x { 1, 2 { } -1 { } else { } }  — x is an integer, bool or str; each value is a constant of that type and appears once; the first matching arm runs, with no fallthrough. break inside an arm leaves the enclosing loop.
+x in range(0, 10, 2) / x not in range(...) test an integer against a range. p is none / p is not none test pointer identity; other values compare with ==.
+Pointers: none is the null pointer (int* p = none;). Following it is a run-time error. A local's address can't leave its function through return or a global, also through other pointer variables.
+Matrix shapes: matrix<float, 2, 3>. Shapes known at compile time are checked then; a matrix from random_matrix(...) (shape unknown until it runs) is checked when it's stored into a shaped type.
 Interpolated strings (2026-11-28)
 f"x = {x}, mean = {m:.2f}, {{literal braces}}"  is a str. Each {expression} becomes text: integers in decimal, floats like "main() returned" prints them (2.5, 0.1000000015 for an f32), bools as true/false, strings as they are. A float can take :.N or :.Nf for N decimals (up to 20). Matrices and pointers can't be interpolated (use matrix_sum(copy(m)) for a number). Inside {...} there can be no quotes or braces: put a string in a variable first. Escapes are the same as in "...".
 Imports (2026-11-28)

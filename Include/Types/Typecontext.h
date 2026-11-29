@@ -55,6 +55,7 @@ public:
     Matrix,   // matrix<element>, optionally with a known shape.
     Function,
     Pointer,  // Code generation only for now.
+    None,     // The type of `none`, the null pointer: converts to any pointer.
     Generic,  // Code generation only for now.
     Vector,   // Code generation only for now.
   };
@@ -102,7 +103,7 @@ inline std::string displayOrUnknown(const Type *t) {
 }
 } // namespace Detail
 
-// Error, Auto, Void, Bool and Str: types with no extra data.
+// Error, Auto, Void, Bool, Str and None: types with no extra data.
 class BasicType final : public Type {
 public:
   explicit BasicType(Kind k) noexcept : Type(k) {}
@@ -114,6 +115,7 @@ public:
     case Kind::Void:
     case Kind::Bool:
     case Kind::Str:
+    case Kind::None:
       return true;
     default:
       return false;
@@ -263,6 +265,9 @@ public:
   [[nodiscard]] const Type *voidType() const noexcept { return void_; }
   [[nodiscard]] const Type *boolType() const noexcept { return bool_; }
   [[nodiscard]] const Type *strType() const noexcept { return str_; }
+  // The type of the literal `none` (2026-11-29). Semantic analysis lets it
+  // convert to any pointer type and compare with any pointer.
+  [[nodiscard]] const Type *noneType() const noexcept { return none_; }
 
   // `int` is i64; `byte` is u8.
   [[nodiscard]] const IntType *intType(unsigned bits = 64,
@@ -302,6 +307,7 @@ private:
   const Type *void_ = nullptr;
   const Type *bool_ = nullptr;
   const Type *str_ = nullptr;
+  const Type *none_ = nullptr;
 };
 
 // The size in bytes of a value of `type`, as `sizeof(T)` gives it: the size

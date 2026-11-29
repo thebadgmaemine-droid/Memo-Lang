@@ -78,6 +78,7 @@ enum class RuntimeFn {
   Scale,
   Sum,
   MatrixEqual, // `==` / `!=` on matrices.
+  CheckShape,  // A matrix stored into a shaped type (matrix<float, 2, 3>).
   Retain,
   Release,
   StrConcat,

@@ -16,8 +16,10 @@ def wrong_element(matrix<float> a, matrix<f32> b) -> bool {
     return a == b;                # expect-error: 12: cannot compare 'matrix<float>' and 'matrix<f32>' with '=='
 }
 
-# TODO: when sema reads the dims (STATUS §4), comparing matrix<float, 2, 2>
-# with matrix<float, 3, 3> is an error; checkComparison already handles it.
+# Shapes known on both sides must agree (2026-11-29: sema reads the dims).
+def wrong_shape(matrix<float, 2, 2> a, matrix<float, 3, 3> b) -> bool {
+    return a == b;                # expect-error: 12: cannot compare 'matrix<float, 2, 2>' and 'matrix<float, 3, 3>' with '=='
+}
 
 def no_ordering(matrix<float> a, matrix<float> b) -> bool {
     return a < b;                 # expect-error: 12: cannot compare 'matrix<float>' and 'matrix<float>' with '<'

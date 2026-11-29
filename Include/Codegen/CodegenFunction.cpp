@@ -139,7 +139,7 @@ CodegenFunction::Slot CodegenFunction::emitLValue(const Expr &target) {
     llvm::Value *address =
         emitExpr(static_cast<const UnaryExpr &>(target).operand());
     panicIf(builder_.CreateIsNull(address),
-            "dereferencing a pointer that was never given a value");
+            "dereferencing a null pointer (none, or a pointer never given a value)");
     return Slot{address, target.resolvedType()};
   } else {
     cgm_.error(target.range(), "internal error: not an assignable expression");
@@ -212,8 +212,26 @@ llvm::Value *CodegenFunction::convert(llvm::Value *value, const Type *from,
   if (!from || !to || from == to || !value)
     return value;
   bool fromScalar = from->isNumeric() || isKind(from, Type::Kind::Bool);
-  if (!fromScalar)
-    return value; // Matrices (shapes may differ), strings.
+  if (!fromScalar) {
+    // A matrix going into a shaped type: semantic analysis checked every
+    // dimension both sides knew, so only a dimension `to` knows and `from`
+    // doesn't is checked here, at run time, as the interpreter does
+    // (Interpreter::convertTo). Strings and other values pass unchanged.
+    const auto *toMatrix = dynCast<MatrixType>(to);
+    const auto *fromMatrix = dynCast<MatrixType>(from);
+    if (toMatrix && fromMatrix &&
+        ((toMatrix->rows() && !fromMatrix->rows()) ||
+         (toMatrix->cols() && !fromMatrix->cols())))
+      builder_.CreateCall(
+          cgm_.runtime(RuntimeFn::CheckShape),
+          {value,
+           builder_.getInt64(static_cast<std::uint64_t>(
+               toMatrix->rows().value_or(-1))),
+           builder_.getInt64(static_cast<std::uint64_t>(
+               toMatrix->cols().value_or(-1))),
+           cgm_.stringConstant(to->display())});
+    return value;
+  }
 
   if (const auto *intType = dynCast<IntType>(to)) {
     llvm::Value *wide = nullptr;
@@ -347,6 +365,12 @@ void CodegenFunction::emitStatement(const Statement &stmt) {
     break;
   case NodeKind::BreakStmt:
     emitBreak(static_cast<const BreakStmt &>(stmt));
+    break;
+  case NodeKind::ForStmt:
+    emitFor(static_cast<const ForStmt &>(stmt));
+    break;
+  case NodeKind::CaseStmt:
+    emitCase(static_cast<const CaseStmt &>(stmt));
     break;
   case NodeKind::FunctionDef:
     cgm_.error(stmt.range(), "code generation doesn't support functions "
@@ -533,6 +557,144 @@ CodegenFunction::emitInterpolatedString(const InterpolatedString &s) {
   return acc;
 }
 
+CodegenFunction::RangeValues CodegenFunction::emitRange(const Expr &rangeCall) {
+  const auto &call = static_cast<const CallExpr &>(rangeCall);
+  std::vector<llvm::Value *> args;
+  for (const auto &arg : call.args())
+    args.push_back(toI64(emitExpr(*arg), arg->resolvedType()));
+  RangeValues range{builder_.getInt64(0), nullptr, builder_.getInt64(1)};
+  if (args.size() == 1) {
+    range.stop = args[0];
+  } else {
+    range.start = args[0];
+    range.stop = args[1];
+    if (args.size() == 3)
+      range.step = args[2];
+  }
+  if (args.size() == 3)
+    panicIf(builder_.CreateICmpEQ(range.step, builder_.getInt64(0)),
+            "range() step is 0");
+  return range;
+}
+
+// for i in range(a, b, step) (Interpreter::execFor): a hidden counter runs
+// from a by step while it is before b; each iteration copies it into a fresh
+// loop variable, so assigning to the variable doesn't change the iteration.
+// The counter is advanced with an overflow check: past the largest (or
+// smallest) i64 the range has no more values, so the loop ends.
+void CodegenFunction::emitFor(const ForStmt &loop) {
+  auto id = cgm_.getSema().forVariable(loop);
+  if (!id) {
+    cgm_.error(loop.range(), "internal error: 'for' variable was never "
+                             "declared");
+    return;
+  }
+  const Type *varType = cgm_.getSema().symbol(*id).type;
+  RangeValues range = emitRange(loop.iterable());
+  llvm::LLVMContext &context = cgm_.getLLVMContext();
+  llvm::AllocaInst *counter =
+      createEntryAlloca(builder_.getInt64Ty(), "for.counter");
+  builder_.CreateStore(range.start, counter);
+  auto *condBlock = llvm::BasicBlock::Create(context, "for.cond", function_);
+  auto *bodyBlock = llvm::BasicBlock::Create(context, "for.body", function_);
+  auto *stepBlock = llvm::BasicBlock::Create(context, "for.step", function_);
+  auto *exit = llvm::BasicBlock::Create(context, "for.end", function_);
+  builder_.CreateBr(condBlock);
+
+  builder_.SetInsertPoint(condBlock);
+  llvm::Value *current = builder_.CreateLoad(builder_.getInt64Ty(), counter);
+  llvm::Value *upward =
+      builder_.CreateICmpSGT(range.step, builder_.getInt64(0));
+  llvm::Value *more = builder_.CreateSelect(
+      upward, builder_.CreateICmpSLT(current, range.stop),
+      builder_.CreateICmpSGT(current, range.stop));
+  builder_.CreateCondBr(more, bodyBlock, exit);
+
+  builder_.SetInsertPoint(bodyBlock);
+  loops_.push_back(Loop{exit, scopes_.size()}); // `break` closes both scopes.
+  scopes_.emplace_back(cgm_);                    // The loop variable's scope.
+  declareLocal(id->value, varType, loop.variable(),
+               convert(current, types_.intType(), varType));
+  emitScopedBody(loop.body());
+  if (reachable()) {
+    scopes_.back().emitCleanups(builder_);
+    builder_.CreateBr(stepBlock);
+  }
+  scopes_.pop_back();
+  loops_.pop_back();
+
+  builder_.SetInsertPoint(stepBlock);
+  llvm::Value *sum = builder_.CreateBinaryIntrinsic(
+      llvm::Intrinsic::sadd_with_overflow, current, range.step);
+  builder_.CreateStore(builder_.CreateExtractValue(sum, 0), counter);
+  builder_.CreateCondBr(builder_.CreateExtractValue(sum, 1), exit, condBlock);
+
+  builder_.SetInsertPoint(exit);
+}
+
+// case (Interpreter::execCase): the subject is evaluated once, then compared
+// with each value in order, using `==`; the first match runs its arm.
+void CodegenFunction::emitCase(const CaseStmt &stmt) {
+  llvm::LLVMContext &context = cgm_.getLLVMContext();
+  const Expr &subjectExpr = stmt.subject();
+  llvm::Value *subject = emitExpr(subjectExpr);
+  const Type *subjectType = subjectExpr.resolvedType();
+  auto *exit = llvm::BasicBlock::Create(context, "case.end", function_);
+  for (const CaseArm &arm : stmt.arms()) {
+    auto *armBlock = llvm::BasicBlock::Create(context, "case.arm", function_);
+    for (const auto &value : arm.values) {
+      auto *next = llvm::BasicBlock::Create(context, "case.next", function_);
+      llvm::Value *equal = emitBinaryOp(
+          BinaryOp::Eq, subject, subjectType, emitExpr(*value),
+          value->resolvedType(), types_.boolType(), *value);
+      builder_.CreateCondBr(equal, armBlock, next);
+      builder_.SetInsertPoint(next);
+    }
+    // No value matched: on to the next arm's tests (from `next`).
+    llvm::BasicBlock *afterTests = builder_.GetInsertBlock();
+    builder_.SetInsertPoint(armBlock);
+    emitScopedBody(arm.body);
+    if (reachable())
+      builder_.CreateBr(exit);
+    builder_.SetInsertPoint(afterTests);
+  }
+  emitScopedBody(stmt.elseBody());
+  if (reachable())
+    builder_.CreateBr(exit);
+  builder_.SetInsertPoint(exit);
+  if (llvm::pred_empty(exit))
+    builder_.CreateUnreachable(); // Every arm and the else returned.
+}
+
+llvm::Value *CodegenFunction::emitInRange(llvm::Value *x, const Type *xType,
+                                          const Expr &rangeCall, bool negate) {
+  RangeValues r = emitRange(rangeCall);
+  llvm::Value *value = toI64(x, xType);
+  llvm::Value *zero = builder_.getInt64(0);
+  // Step > 0: start <= x < stop and (x - start) % step == 0.
+  // Step < 0: stop < x <= start and (start - x) % -step == 0.
+  // Differences are unsigned, so extreme values can't overflow
+  // (Interpreter::evalBinary does the same).
+  llvm::Value *upward = builder_.CreateICmpSGT(r.step, zero);
+  llvm::Value *within = builder_.CreateSelect(
+      upward,
+      builder_.CreateAnd(builder_.CreateICmpSGE(value, r.start),
+                         builder_.CreateICmpSLT(value, r.stop)),
+      builder_.CreateAnd(builder_.CreateICmpSLE(value, r.start),
+                         builder_.CreateICmpSGT(value, r.stop)));
+  llvm::Value *distance = builder_.CreateSelect(
+      upward, builder_.CreateSub(value, r.start),
+      builder_.CreateSub(r.start, value));
+  llvm::Value *stride =
+      builder_.CreateSelect(upward, r.step, builder_.CreateSub(zero, r.step));
+  // When `within` is false the stride may be 0 only if step is 0, which
+  // emitRange already panicked on, so the urem is safe.
+  llvm::Value *onStep = builder_.CreateICmpEQ(
+      builder_.CreateURem(distance, stride), zero);
+  llvm::Value *inside = builder_.CreateAnd(within, onStep);
+  return negate ? builder_.CreateNot(inside) : inside;
+}
+
 void CodegenFunction::emitBreak(const BreakStmt &stmt) {
   if (loops_.empty()) {
     cgm_.error(stmt.range(), "'break' outside a loop");
@@ -565,6 +727,8 @@ llvm::Value *CodegenFunction::emitExpr(const Expr &expr) {
     return cgm_.stringConstant(static_cast<const StringLiteral &>(expr).value());
   case NodeKind::BooleanLiteral:
     return builder_.getInt1(static_cast<const BooleanLiteral &>(expr).value());
+  case NodeKind::NoneLiteral:
+    return llvm::ConstantPointerNull::get(builder_.getPtrTy());
   case NodeKind::UnaryExpr:
     return emitUnary(static_cast<const UnaryExpr &>(expr));
   case NodeKind::BinaryExpr:
@@ -654,7 +818,7 @@ llvm::Value *CodegenFunction::emitUnary(const UnaryExpr &unary) {
   switch (op) {
   case UnaryOp::Deref: {
     panicIf(builder_.CreateIsNull(operand),
-            "dereferencing a pointer that was never given a value");
+            "dereferencing a null pointer (none, or a pointer never given a value)");
     llvm::Value *value =
         builder_.CreateLoad(cgm_.lowerType(resultType), operand, "deref");
     if (!isMatrix(resultType))
@@ -704,6 +868,10 @@ llvm::Value *CodegenFunction::emitBinary(const BinaryExpr &binary) {
     const BinaryExpr &node = **it;
     if (node.op() == BinaryOp::And || node.op() == BinaryOp::Or) {
       acc = emitLogical(node, acc);
+    } else if (node.op() == BinaryOp::In || node.op() == BinaryOp::NotIn) {
+      // The right side is a range(...), not a value.
+      acc = emitInRange(acc, accType, node.rhs(),
+                        node.op() == BinaryOp::NotIn);
     } else {
       llvm::Value *rhs = emitExpr(node.rhs());
       acc = emitBinaryOp(node.op(), acc, accType, rhs, node.rhs().resolvedType(),
@@ -748,6 +916,12 @@ llvm::Value *CodegenFunction::emitBinaryOp(BinaryOp op, llvm::Value *lhs,
                                            const Type *rhsType,
                                            const Type *result,
                                            const Node &where) {
+  // `is` / `is not`: pointer identity, i.e. pointer `==` / `!=` (sema allows
+  // them only on pointers and none).
+  if (op == BinaryOp::Is)
+    op = BinaryOp::Eq;
+  else if (op == BinaryOp::IsNot)
+    op = BinaryOp::Ne;
   if (isMatrix(lhsType) || isMatrix(rhsType))
     return emitMatrixOp(op, lhs, lhsType, rhs, rhsType, where);
 
@@ -766,9 +940,12 @@ llvm::Value *CodegenFunction::emitBinaryOp(BinaryOp op, llvm::Value *lhs,
     case BinaryOp::Ge: return builder_.CreateICmpSGE(order, zero);
     default: break;
     }
-  } else if (isKind(lhsType, Type::Kind::Pointer) &&
-             isKind(rhsType, Type::Kind::Pointer)) {
-    // Same variable (or both null). Sema allows nothing but == and !=.
+  } else if ((isKind(lhsType, Type::Kind::Pointer) ||
+              isKind(lhsType, Type::Kind::None)) &&
+             (isKind(rhsType, Type::Kind::Pointer) ||
+              isKind(rhsType, Type::Kind::None))) {
+    // Same variable (or both null; `none` is null). Sema allows nothing but
+    // == and !=.
     if (op == BinaryOp::Eq)
       return builder_.CreateICmpEQ(lhs, rhs);
     if (op == BinaryOp::Ne)

@@ -180,8 +180,21 @@ void Destructive::analyzeStatement(const Statement &stmt, Flow &flow) {
     flow = merge(thenFlow, elseFlow);
     break;
   }
-  case NodeKind::WhileStmt:
-    analyzeWhile(static_cast<const WhileStmt &>(stmt), flow);
+  case NodeKind::WhileStmt: {
+    const auto &loop = static_cast<const WhileStmt &>(stmt);
+    analyzeLoop(loop, &loop.condition(), loop.body(), flow);
+    break;
+  }
+  case NodeKind::ForStmt: {
+    // The range's bounds are evaluated once, before the first iteration;
+    // the loop variable is an integer, so nothing in it is tracked.
+    const auto &loop = static_cast<const ForStmt &>(stmt);
+    evaluate(loop.iterable(), flow);
+    analyzeLoop(loop, nullptr, loop.body(), flow);
+    break;
+  }
+  case NodeKind::CaseStmt:
+    analyzeCase(static_cast<const CaseStmt &>(stmt), flow);
     break;
   case NodeKind::BreakStmt:
     if (!breakFlows_.empty())
@@ -193,7 +206,25 @@ void Destructive::analyzeStatement(const Statement &stmt, Flow &flow) {
   }
 }
 
-void Destructive::analyzeWhile(const WhileStmt &loop, Flow &flow) {
+void Destructive::analyzeCase(const CaseStmt &stmt, Flow &flow) {
+  evaluate(stmt.subject(), flow); // Evaluated once, before any arm.
+  // Exactly one arm (or the else, or nothing) runs: merge them all, as `if`
+  // merges its two branches.
+  Flow result;
+  result.reachable = false;
+  for (const CaseArm &arm : stmt.arms()) {
+    Flow armFlow = flow; // Arm values are constants: nothing to evaluate.
+    analyzeBody(arm.body, armFlow);
+    result = merge(result, armFlow);
+  }
+  Flow elseFlow = std::move(flow); // No `else`: an unmatched subject.
+  analyzeBody(stmt.elseBody(), elseFlow);
+  flow = merge(result, elseFlow);
+}
+
+void Destructive::analyzeLoop(const Statement &loop, const Expr *condition,
+                              std::span<const std::unique_ptr<Statement>> body,
+                              Flow &flow) {
   // Without reporting, a loop entered in a state seen before ends the same way.
   if (!reporting_) {
     for (const LoopResult &result : loopCache_[&loop]) {
@@ -211,12 +242,13 @@ void Destructive::analyzeWhile(const WhileStmt &loop, Flow &flow) {
   bool wasReporting = reporting_;
   reporting_ = false;
   for (int round = 0; round < kMaxLoopRounds; ++round) {
-    Flow body = head;
-    evaluate(loop.condition(), body);
+    Flow iteration = head;
+    if (condition)
+      evaluate(*condition, iteration);
     breakFlows_.emplace_back();
-    analyzeBody(loop.body(), body);
+    analyzeBody(body, iteration);
     breakFlows_.pop_back();
-    Flow next = merge(entry, body);
+    Flow next = merge(entry, iteration);
     if (sameStates(next, head))
       break;
     head = std::move(next);
@@ -224,11 +256,12 @@ void Destructive::analyzeWhile(const WhileStmt &loop, Flow &flow) {
   reporting_ = wasReporting;
 
   // Final pass from the fixed point, reporting errors.
-  Flow body = head;
-  evaluate(loop.condition(), body);
-  Flow exit = body; // The condition was false.
+  Flow iteration = head;
+  if (condition)
+    evaluate(*condition, iteration);
+  Flow exit = iteration; // The condition was false / the range ran out.
   breakFlows_.emplace_back();
-  analyzeBody(loop.body(), body);
+  analyzeBody(body, iteration);
   for (const Flow &atBreak : breakFlows_.back())
     exit = merge(exit, atBreak);
   breakFlows_.pop_back();

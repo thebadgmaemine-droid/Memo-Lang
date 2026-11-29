@@ -1,0 +1,13 @@
+# A matrix whose shape is only known when the program runs (random_matrix
+# returns matrix<float>) must still fit the shaped type it is stored into.
+# Compiled code stops with the same message (memolang_rt_check_shape).
+# expect-runtime-error: a 3x3 matrix doesn't fit 'matrix<float, 2, 2>'
+
+extern def random_matrix(int rows, int cols) -> matrix<float>;
+extern def matrix_sum(matrix<float> m) -> float;
+
+def total(matrix<float, 2, 2> m) -> float { return matrix_sum(m); }
+
+def main() -> float {
+    return total(random_matrix(3, 3));
+}

@@ -61,6 +61,11 @@ const char *memolang_rt_bool_to_str(std::int32_t value);
 
 // 1 if the matrices are equal (Runtime::matequal), else 0. Releases neither.
 std::int32_t memolang_rt_matrix_equal(MemoMatrix *a, MemoMatrix *b);
+// Panics with "a RxC matrix doesn't fit '<type>'" unless `m` has `rows`
+// rows and `cols` columns (-1 = any). Called where a matrix whose shape
+// wasn't known at compile time goes into a shaped type. Releases nothing.
+void memolang_rt_check_shape(MemoMatrix *m, std::int64_t rows,
+                             std::int64_t cols, const char *type);
 
 // Integer power with wrap-around; panics on a negative exponent.
 std::int64_t memolang_rt_ipow(std::int64_t base, std::int64_t exponent);

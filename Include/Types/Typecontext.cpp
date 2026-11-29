@@ -38,6 +38,8 @@ std::string BasicType::display() const {
     return "bool";
   case Kind::Str:
     return "str";
+  case Kind::None:
+    return "none";
   default:
     return "?";
   }
@@ -100,6 +102,7 @@ TypeContext::TypeContext() {
   void_ = intern<BasicType>("Void", Type::Kind::Void);
   bool_ = intern<BasicType>("Bool", Type::Kind::Bool);
   str_ = intern<BasicType>("Str", Type::Kind::Str);
+  none_ = intern<BasicType>("None", Type::Kind::None);
 }
 
 const IntType *TypeContext::intType(unsigned bits, bool isSigned) {
@@ -202,6 +205,7 @@ std::optional<std::int64_t> sizeOfType(const Type *type) {
   case Type::Kind::Str:
   case Type::Kind::Matrix:
   case Type::Kind::Pointer:
+  case Type::Kind::None: // A null pointer.
     return 8;
   default:
     return std::nullopt;

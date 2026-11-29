@@ -1,0 +1,28 @@
+# Matrix shapes: `matrix<float, R, C>`. Every shape known at compile time is
+# checked here; an unknown one (matrix<float>) agrees with any shape and is
+# checked at run time instead (run/matrix_shape_mismatch).
+extern def random_matrix(int rows, int cols) -> matrix<float>;
+
+def good(matrix<float, 2, 3> a, matrix<float, 3, 4> b, matrix<float> any) -> matrix<float, 2, 4> {
+    matrix<float, 2, 4> c = copy(a) @ copy(b);    # (2x3) @ (3x4) is 2x4
+    matrix<float, 2, 3> sum = copy(a) + copy(a);
+    matrix<float, 2, 3> scaled = copy(a) * 2.0;
+    matrix<float, 2, 3> unknown = random_matrix(2, 3); # checked when it runs
+    matrix<float> forgetful = copy(c);            # a shape can be dropped
+    matrix<float, 3, 4> fromAny = any;            # unknown agrees with anything
+    bool same = copy(a) == sum;
+    return c;
+}
+
+def takes(matrix<float, 2, 2> m) -> float { return 0.0; }
+
+def bad(matrix<float, 2, 3> a, matrix<float, 2, 3> b, matrix<float, 3, 3> sq) -> matrix<float, 3, 3> {
+    matrix<float, 2, 2> wrongMul = copy(a) @ copy(b);     # expect-error: 36: matrix shapes don't match for '@': 'matrix<float, 2, 3>' has 3 columns but 'matrix<float, 2, 3>' has 2 rows
+    matrix<float, 2, 3> wrongAdd = copy(a) + copy(sq);    # expect-error: 36: invalid operands to '+': 'matrix<float, 2, 3>' and 'matrix<float, 3, 3>'
+    matrix<float, 3, 2> wrongDecl = copy(a);              # expect-error: 37: cannot initialize 'wrongDecl' of type 'matrix<float, 3, 2>' with a value of type 'matrix<float, 2, 3>'
+    float wrongArg = takes(copy(a));                      # expect-error: 28: argument for 'm' of 'takes' must be 'matrix<float, 2, 2>', found 'matrix<float, 2, 3>'
+    bool wrongCompare = copy(a) == copy(sq);              # expect-error: 25: cannot compare 'matrix<float, 2, 3>' and 'matrix<float, 3, 3>' with '=='
+    # Unknown on one side: (? x 3) + (2 x 3) agrees, so no error here.
+    matrix<float, 2, 3> fine = copy(a) + random_matrix(1, 1) @ copy(b);
+    return a;                                             # expect-error: 12: 'bad' returns 'matrix<float, 3, 3>', but this value is 'matrix<float, 2, 3>'
+}

@@ -1,0 +1,28 @@
+# Shaped matrices run normally when the shapes fit: the run-time check
+# (a matrix of unknown shape stored into a shaped type) passes quietly.
+# main() returns how many checks passed.
+# expect-result: 4
+
+extern def random_matrix(int rows, int cols) -> matrix<float>;
+extern def identity_matrix(int n) -> matrix<float>;
+extern def matrix_sum(matrix<float> m) -> float;
+
+def project(matrix<float, 2, 3> a, matrix<float, 3, 4> b) -> matrix<float, 2, 4> {
+    return a @ b;
+}
+
+def main() -> int {
+    int score = 0;
+    matrix<float, 2, 3> a = random_matrix(2, 3);  # checked here: fits
+    matrix<float, 3, 4> b = random_matrix(3, 4);
+    matrix<float, 2, 4> c = project(copy(a), copy(b));
+    matrix<float> loose = copy(c);                 # a shape can be dropped
+    matrix<float, 2, 4> back = loose;              # and checked again
+    if back == c { score++; }
+    matrix<float, 3, 3> i = identity_matrix(3);
+    if copy(a) @ i == a { score++; }
+    if matrix_sum(copy(c)) == matrix_sum(project(a, b)) { score++; }
+    matrix<float, 2, 4> cast = matrix<float, 2, 4>(c);  # a cast checks too
+    if matrix_sum(cast) != 0.0 { score++; }
+    return score;
+}

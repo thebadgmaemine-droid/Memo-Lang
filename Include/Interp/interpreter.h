@@ -99,6 +99,16 @@ private:
   Value evalUnary(const UnaryExpr &unary);
   Value evalCall(const CallExpr &call);
   Value evalCast(const CastExpr &cast);
+  // The bounds of a range(...) call (a `for` iterable or the right side of
+  // `in`), evaluated once, left to right. A step of 0 is a run-time error.
+  struct RangeBounds {
+    std::int64_t start = 0;
+    std::int64_t stop = 0;
+    std::int64_t step = 1;
+  };
+  RangeBounds evalRange(const Expr &rangeCall);
+  Flow execFor(const ForStmt &loop);
+  Flow execCase(const CaseStmt &stmt);
   // The operand types tell u64 bits apart from int64 ones.
   Value applyBinary(BinaryOp op, const Value &lhs, const Value &rhs,
                     const Type *lhsType, const Type *rhsType);

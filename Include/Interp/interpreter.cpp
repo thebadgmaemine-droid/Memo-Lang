@@ -261,6 +261,18 @@ Value Interpreter::convertTo(Value value, const Type *type, const Type *from) {
       return value;
     return asDouble(value) != 0.0;
   }
+  // A matrix going into a shaped type (a declaration, assignment, argument,
+  // return or cast): semantic analysis checked every shape it knew, so this
+  // catches values whose shape was only known now, like random_matrix(3, 3)
+  // stored in a matrix<float, 2, 2>.
+  if (const auto *matrixType = dynCast<MatrixType>(type);
+      matrixType && isMatrix(value)) {
+    const MatrixRef &m = std::get<MatrixRef>(value);
+    if (m && ((matrixType->rows() && *matrixType->rows() != m->rows()) ||
+              (matrixType->cols() && *matrixType->cols() != m->cols())))
+      fail("a " + std::to_string(m->rows()) + "x" + std::to_string(m->cols()) +
+           " matrix doesn't fit '" + type->display() + "'");
+  }
   return value;
 }
 
@@ -309,7 +321,7 @@ std::shared_ptr<Interpreter::Cell> Interpreter::follow(const Value &pointer) {
   if (!p)
     fail("expected a pointer");
   if (!p->hasTarget)
-    fail("dereferencing a pointer that was never given a value");
+    fail("dereferencing a null pointer (none, or a pointer never given a value)");
   auto cell = p->cell.lock();
   if (!cell)
     fail("dereferencing a dangling pointer: the variable it points to no "
@@ -510,9 +522,80 @@ Interpreter::Flow Interpreter::exec(const Statement &stmt) {
   }
   case NodeKind::BreakStmt:
     return Flow::Break;
+  case NodeKind::ForStmt:
+    return execFor(static_cast<const ForStmt &>(stmt));
+  case NodeKind::CaseStmt:
+    return execCase(static_cast<const CaseStmt &>(stmt));
   default:
     return Flow::Normal; // Function definitions run only when called.
   }
+}
+
+Interpreter::RangeBounds Interpreter::evalRange(const Expr &rangeCall) {
+  const auto &call = static_cast<const CallExpr &>(rangeCall);
+  std::vector<std::int64_t> args;
+  for (const auto &arg : call.args())
+    args.push_back(asInt(eval(*arg)));
+  RangeBounds range;
+  if (args.size() == 1) {
+    range.stop = args[0];
+  } else {
+    range.start = args[0];
+    range.stop = args[1];
+    if (args.size() == 3)
+      range.step = args[2];
+  }
+  if (range.step == 0)
+    fail("range() step is 0");
+  return range;
+}
+
+// for i in range(a, b, step): `i` is a fresh variable each iteration, so a
+// pointer to it never sees a later one and assigning to it doesn't change
+// the iteration. Stops before the counter would overflow.
+Interpreter::Flow Interpreter::execFor(const ForStmt &loop) {
+  RangeBounds range = evalRange(loop.iterable());
+  auto id = sema_.forVariable(loop);
+  if (!id)
+    fail("internal error: the 'for' variable was never declared");
+  const Type *type = sema_.symbol(*id).type;
+  for (std::int64_t i = range.start;
+       range.step > 0 ? i < range.stop : i > range.stop;) {
+    frames_.back().scopes.emplace_back(); // Holds the loop variable.
+    Flow flow = Flow::Normal;
+    try {
+      declare(id->value, convertTo(i, type));
+      flow = execBody(loop.body());
+    } catch (...) {
+      frames_.back().scopes.pop_back();
+      throw;
+    }
+    frames_.back().scopes.pop_back();
+    if (flow == Flow::Break)
+      break;
+    if (flow == Flow::Return)
+      return flow;
+    // i + step would overflow: the range has no more values anyway.
+    if (range.step > 0 ? i > std::numeric_limits<std::int64_t>::max() -
+                                 range.step
+                       : i < std::numeric_limits<std::int64_t>::min() -
+                                 range.step)
+      break;
+    i += range.step;
+  }
+  return Flow::Normal;
+}
+
+// The first arm with a value equal to the subject runs; else the `else`.
+Interpreter::Flow Interpreter::execCase(const CaseStmt &stmt) {
+  Value subject = eval(stmt.subject());
+  const Type *subjectType = stmt.subject().resolvedType();
+  for (const CaseArm &arm : stmt.arms())
+    for (const auto &value : arm.values)
+      if (asBool(applyBinary(BinaryOp::Eq, subject, eval(*value), subjectType,
+                             value->resolvedType())))
+        return execBody(arm.body);
+  return execBody(stmt.elseBody());
 }
 
 // ---------------------------------------------------------------------------
@@ -570,6 +653,8 @@ Value Interpreter::eval(const Expr &expr) {
   }
   case NodeKind::BooleanLiteral:
     return static_cast<const BooleanLiteral &>(expr).value();
+  case NodeKind::NoneLiteral:
+    return Pointer{}; // Points nowhere, like a pointer never given a value.
   case NodeKind::UnaryExpr:
     return evalUnary(static_cast<const UnaryExpr &>(expr));
   case NodeKind::BinaryExpr:
@@ -601,6 +686,24 @@ Value Interpreter::evalBinary(const BinaryExpr &binary) {
       acc = asBool(acc) && asBool(eval(node.rhs()));
     } else if (node.op() == BinaryOp::Or) {
       acc = asBool(acc) || asBool(eval(node.rhs()));
+    } else if (node.op() == BinaryOp::In || node.op() == BinaryOp::NotIn) {
+      // x in range(a, b, step): one of a, a+step, ... before b. The
+      // difference is taken as unsigned, so extreme values can't overflow.
+      std::int64_t x = asInt(acc);
+      RangeBounds r = evalRange(node.rhs());
+      bool inside =
+          r.step > 0
+              ? x >= r.start && x < r.stop &&
+                    (static_cast<std::uint64_t>(x) -
+                     static_cast<std::uint64_t>(r.start)) %
+                            static_cast<std::uint64_t>(r.step) ==
+                        0
+              : x <= r.start && x > r.stop &&
+                    (static_cast<std::uint64_t>(r.start) -
+                     static_cast<std::uint64_t>(x)) %
+                            (0 - static_cast<std::uint64_t>(r.step)) ==
+                        0;
+      acc = inside == (node.op() == BinaryOp::In);
     } else {
       Value rhs = eval(node.rhs());
       acc = convertTo(applyBinary(node.op(), acc, rhs,
@@ -615,6 +718,12 @@ Value Interpreter::evalBinary(const BinaryExpr &binary) {
 Value Interpreter::applyBinary(BinaryOp op, const Value &lhs,
                                const Value &rhs, const Type *lhsType,
                                const Type *rhsType) {
+  // `is` / `is not` are pointer identity, which is pointer `==` / `!=`
+  // (semantic analysis allows them only on pointers and none).
+  if (op == BinaryOp::Is)
+    op = BinaryOp::Eq;
+  else if (op == BinaryOp::IsNot)
+    op = BinaryOp::Ne;
   // Matrices.
   if (isMatrix(lhs) || isMatrix(rhs)) {
     if (op == BinaryOp::MatMul)

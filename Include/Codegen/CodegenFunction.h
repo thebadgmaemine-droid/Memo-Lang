@@ -61,7 +61,20 @@ private:
   void emitReturn(const ReturnStmt &ret);
   void emitIf(const IfStmt &ifStmt);
   void emitWhile(const WhileStmt &loop);
+  void emitFor(const ForStmt &loop);
+  void emitCase(const CaseStmt &stmt);
   void emitBreak(const BreakStmt &stmt);
+  // A range(...) call's start, stop and step as i64, evaluated left to
+  // right; panics on a step of 0 (Interpreter::evalRange).
+  struct RangeValues {
+    llvm::Value *start;
+    llvm::Value *stop;
+    llvm::Value *step;
+  };
+  RangeValues emitRange(const Expr &rangeCall);
+  // `x in range(...)` / `x not in range(...)`.
+  llvm::Value *emitInRange(llvm::Value *x, const Type *xType,
+                           const Expr &rangeCall, bool negate);
   // Runs `body` in a new scope.
   void emitScopedBody(std::span<const std::unique_ptr<Statement>> body);
 

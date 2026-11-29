@@ -1,0 +1,24 @@
+# for / case with destructive reads: a `for` body may run again, and a
+# `case` arm may or may not run, exactly as with `while` and `if`.
+# (Separate from check/for_case: destructive analysis only runs on a file
+# without type errors.)
+def loop_reuse(matrix<float> m) {
+    for i in range(3) {
+        matrix<float> r = copy(m) @ m;   # expect-error: 32: matrix 'm' may have been consumed
+    }
+}
+
+def arm_consumes(matrix<float> m, int x) -> matrix<float> {
+    case x {
+        1 { matrix<float> r = copy(m) @ m; }
+        else { }
+    }
+    return m;                            # expect-error: 12: matrix 'm' may have been consumed
+}
+
+def ok_every_arm_returns(matrix<float> m, int x) -> matrix<float> {
+    case x {
+        1 { return m; }
+        else { return copy(m); }
+    }
+}

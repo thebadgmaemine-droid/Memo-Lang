@@ -1,0 +1,40 @@
+# for / case / none / is / in: valid uses first, then one error per mistake.
+def good(int x, u8 b, str s, bool f, int* p) -> int {
+    int total = 0;
+    for i in range(10) { total += i; }
+    for i in range(x, 0, -1) { if i == 3 { break; } }
+    for i in range(b) { u8 copy_of_i = i; }       # element type: u8
+    for i in range(3) { case i { 0 { continue_label(); } else { } } }
+    case x { 1, 2 { total = 1; } -3 { total = 2; } else { } }
+    case b { 255 { } 0 { } }
+    case s { "a" { } "b", "c" { } }
+    case f { true { } false { } }
+    if x in range(10) and x not in range(0, 10, 2) { total++; }
+    if p is none or p is not none or p == none { total++; }
+    int* q = none;
+    q = none;
+    return total;
+}
+def continue_label() {}
+
+def bad(int x, float y, str s, int* p, matrix<float> m) {
+    for i in 10 { }   # expect-error: 14: 'for' can only iterate over range(...) for now
+    for i in range() { }   # expect-error: 14: range() takes 1 to 3 positional arguments
+    for i in range(1, 2, 3, 4) { }   # expect-error: 14: range() takes 1 to 3 positional arguments
+    for i in range(1.5) { }   # expect-error: 20: range() needs integer arguments (not u64), found 'float'
+    for i in range(0, 10, 0) { }   # expect-error: 27: range() step can't be 0
+    int r = range(3);   # expect-error: 13: range() can only be used in 'for x in range(...)' or 'x in range(...)'
+    case y { 1 { } }   # expect-error: 10: 'case' needs an integer, bool or str subject, found 'float'
+    case m { }   # expect-error: 10: 'case' needs an integer, bool or str subject, found 'matrix<float>'
+    case x { 1 { } 1 { } }   # expect-error: 20: duplicate case value
+    case x { x { } }   # expect-error: 14: case values must be constants of the subject's type 'int', found a non-constant 'int'
+    case x { "a" { } }   # expect-error: 14: case values must be constants of the subject's type 'int', found 'str'
+    case s { 1 { } }   # expect-error: 14: case values must be constants of the subject's type 'str', found 'int'
+    u8 small = 0;
+    case small { 256 { } }   # expect-error: 18: the case subject has type 'byte', which can't hold 256
+    bool b1 = x is 3;   # expect-error: 15: 'is' compares pointers (and none), found 'int' and 'int'; use '==' to compare values
+    bool b2 = y in range(3);   # expect-error: 15: 'in' tests an integer against a range, found 'float'
+    bool b3 = x in 5;   # expect-error: 20: 'in' needs a range on its right
+    int n = none;   # expect-error: 13: cannot initialize 'n' of type 'int' with a value of type 'none'
+    bool b4 = p < none;   # expect-error: 15: cannot compare 'int*' and 'none' with '<'
+}
