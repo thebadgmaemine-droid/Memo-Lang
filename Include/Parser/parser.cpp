@@ -1291,7 +1291,7 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
   }
   case TokenKind::TOK_NONE:
     consume();
-    return make<NoneLiteral>(loc, false);
+    return make<NoneLiteral>(loc);
   case TokenKind::UNKNOWN_TOKEN_SYNTAX_ERROR:
     consume(); // The lexer already reported it.
     return nullptr;
