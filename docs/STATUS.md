@@ -21,7 +21,7 @@ Files: `Include/Codegen/CodegenFunction.cpp`, `CodegenModule.cpp`
 - [ ] `MemoLangTests codegen`: compile `tests/run/*.memo` + benchmarks, result must match interpreter — `tests/runner.cpp`, `CMakeLists.txt`. Done by hand on 2026-11-28 (Windows, LLVM 23.1.6, `-c` + link with `MemoLangRuntime.lib`): 16 of 17 programs give exactly the interpreter's result, runtime errors exit 1, no leaks. The exception is `run/pointer_dangling` (see "Indirect escapes" in 4): compiled code reads the dead variable instead of stopping. `MEMOLANG_USE_LLVM` now defaults to ON when LLVM 23.1 is installed
 
 ## 4. Language / front-end gaps
-- [ ] Missing-return check on non-void functions — `Semantics/sema.cpp`
+- [x] Missing-return check on non-void functions (2026-11-29): every path must end in `return` or a `while true` with no `break` out of it — `Semantics/sema.cpp`; test `check/missing_return`
 - [ ] Matrix shapes in syntax (`matrix<float, R, C>`) + compile-time `@` check — `Parser/parser.cpp`, `Types/Typecontext.cpp`, `Semantics/sema.cpp`
 - [ ] Byte / regex strings — `Lex/lexer.cpp`, `Lex/tokenkind.h`
 else { } ` (`CaseStmt`); C-style `for (...)` gets its own error — `Parser/parser.cpp`, `AST/AST.h`; tests `ast/for_case`, `errors/for_case`
