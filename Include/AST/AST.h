@@ -419,6 +419,11 @@ class NoneLiteral final : public Expr {
   public:
   NoneLiteral() : Expr(NodeKind::NoneExpr) {}
   void accept(Visitor& v) const override { v.visit(*this); }
+  [[nodiscard]] std::unique_ptr<Expr> clone() const override {
+  auto copy = std::make_unique<NoneLiteral>();
+  copy->setRange(range());
+  return copy;
+}
 };
 
 class IntegerLiteral final : public Expr {
