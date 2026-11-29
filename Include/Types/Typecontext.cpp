@@ -55,16 +55,19 @@ std::string FloatType::display() const {
   return bits_ == 64 ? "float" : "f" + std::to_string(bits_);
 }
 
+// As written in source: matrix<float>, or matrix<float, 3, 4> with a shape
+// ("?" for an unknown dimension). 2026-11-29: the switch from the old
+// "matrix<float><3x4>" form left "matrix<float," (no '>') and
+// "matrix<float,,3,4>"; fixed.
 std::string MatrixType::display() const {
-  std::string text = "matrix<" + Detail::displayOrUnknown(element_) + ",";
+  std::string text = "matrix<" + Detail::displayOrUnknown(element_);
   if (rows_ || cols_) {
-    text += ',';
+    text += ", ";
     text += rows_ ? std::to_string(*rows_) : "?";
-    text += ',';
+    text += ", ";
     text += cols_ ? std::to_string(*cols_) : "?";
-    text += '>';
   }
-  return text;
+  return text + '>';
 }
 
 std::string FunctionType::display() const {
