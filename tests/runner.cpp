@@ -83,6 +83,9 @@ double millisecondsSince(Clock::time_point start) {
 }
 
 struct ParseResult {
+  // Every file read (the test file first, then imported ones), by FileID - 1:
+  // name and text, so expect-error comments in imported files count too.
+  std::vector<std::pair<std::string, std::string>> files;
   std::vector<Diagnostic> diagnostics;
   std::string diagnosticText; // Exactly what the compiler would print.
   std::string ast;
@@ -135,6 +138,9 @@ ParseResult parseSource(const std::string &moduleName, std::string text,
   } // The module is destroyed here, inside the timed run's scope.
   result.diagnostics = diags.diagnostics();
   result.diagnosticText = diagOut.str();
+  for (std::uint32_t id = 1; id <= sources.fileCount(); ++id)
+    result.files.emplace_back(sources.fileName(FileID{id}),
+                              std::string(sources.text(FileID{id})));
   return result;
 }
 
@@ -264,53 +270,78 @@ std::vector<Expectation> readExpectations(const std::string &source) {
 // expect-error comments must come through clean. Notes are not checked.
 int runErrors(const std::filesystem::path &file, bool analyze = false) {
   std::string source = readFile(file);
-  auto expectations = readExpectations(source);
-  if (expectations.empty() && !analyze) {
+  ParseResult result =
+      parseSource(file.stem().string(), source, false, analyze, &file);
+
+  // expect-error comments, per file: an error is matched against the
+  // comments of the file it is in, so an imported helper file can say which
+  // errors it must give (2026-11-29, for import cycles).
+  std::vector<std::vector<Expectation>> expectations;
+  for (std::size_t i = 0; i < result.files.size(); ++i)
+    expectations.push_back(
+        readExpectations(i == 0 ? source : result.files[i].second));
+  if (expectations.empty())
+    expectations.push_back(readExpectations(source));
+  std::size_t expected = 0;
+  for (const auto &list : expectations)
+    expected += list.size();
+  if (expected == 0 && !analyze) {
     std::cout << "FAIL: no expect-error comments in "
               << file.filename().string() << '\n';
     return 1;
   }
-  ParseResult result =
-      parseSource(file.stem().string(), source, false, analyze, &file);
+  auto where = [&](std::size_t fileIndex, std::uint32_t line,
+                   std::uint32_t column) {
+    std::string prefix =
+        fileIndex == 0 || fileIndex >= result.files.size()
+            ? std::string()
+            : std::filesystem::path(result.files[fileIndex].first)
+                      .filename()
+                      .string() +
+                  ':';
+    return prefix + std::to_string(line) + ':' + std::to_string(column);
+  };
 
   int failures = 0;
   for (const Diagnostic &d : result.diagnostics) {
     if (d.severity == Severity::Note)
       continue; // Notes explain an error; the error itself is what's checked.
-    // expect-error comments describe this file; an error in an imported file
-    // is always unexpected.
-    bool inThisFile = !d.range.begin.file.isValid() ||
-                      d.range.begin.file == SourceManager::mainFileID();
-    auto match = std::find_if(
-        expectations.begin(), expectations.end(), [&](const Expectation &e) {
-          return inThisFile && !e.met && e.line == d.range.begin.line &&
-                 e.column == d.range.begin.column &&
-                 d.message.find(e.text) != std::string::npos;
-        });
-    if (match != expectations.end()) {
+    std::size_t fileIndex =
+        d.range.begin.file.isValid() && d.range.begin.file.id >= 1 &&
+                d.range.begin.file.id <= expectations.size()
+            ? d.range.begin.file.id - 1
+            : 0;
+    auto &list = expectations[fileIndex];
+    auto match = std::find_if(list.begin(), list.end(), [&](const Expectation &e) {
+      return !e.met && e.line == d.range.begin.line &&
+             e.column == d.range.begin.column &&
+             d.message.find(e.text) != std::string::npos;
+    });
+    if (match != list.end()) {
       match->met = true;
     } else {
       std::cout << "FAIL: unexpected " << severityName(d.severity) << " at "
-                << d.range.begin.line << ':' << d.range.begin.column << ": "
-                << d.message << '\n';
+                << where(fileIndex, d.range.begin.line, d.range.begin.column)
+                << ": " << d.message << '\n';
       ++failures;
     }
   }
-  for (const Expectation &e : expectations) {
-    if (e.met)
-      continue;
-    std::cout << "FAIL: missing error at " << e.line << ':' << e.column << ": "
-              << e.text << '\n';
-    ++failures;
-  }
+  for (std::size_t i = 0; i < expectations.size(); ++i)
+    for (const Expectation &e : expectations[i]) {
+      if (e.met)
+        continue;
+      std::cout << "FAIL: missing error at " << where(i, e.line, e.column)
+                << ": " << e.text << '\n';
+      ++failures;
+    }
   if (failures != 0) {
     std::cout << "\nWhat the compiler printed:\n" << result.diagnosticText;
     return 1;
   }
-  if (expectations.empty())
+  if (expected == 0)
     std::cout << "PASS: no errors, as expected\n";
   else
-    std::cout << "PASS: all " << expectations.size()
+    std::cout << "PASS: all " << expected
               << " expected errors reported, no others\n";
   return 0;
 }

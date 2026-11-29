@@ -1,0 +1,35 @@
+# Static locals (2026-11-29): one variable shared by every call, initialized
+# the first time its declaration runs. A static matrix is never consumed and
+# is freed once, when the program ends. main() returns how many checks passed.
+# expect-result: 4
+
+extern def identity_matrix(int n) -> matrix<float>;
+extern def matrix_sum(matrix<float> m) -> float;
+def counter() -> int {
+    static int calls = 0;
+    calls++;
+    return calls;
+}
+def first(int x) -> int {
+    static int seen = x;           # initialized from the first call only
+    return seen;
+}
+def keep_matrix() -> float {
+    static matrix<float> cache = identity_matrix(4);
+    return matrix_sum(cache);      # not consumed: still there next call
+}
+def static_addr() -> int* {
+    static int s = 7;
+    return &s;                     # fine: s outlives the call
+}
+def main() -> int {
+    int score = 0;
+    counter(); counter();
+    if counter() == 3 { score++; }
+    if first(5) == 5 and first(9) == 5 { score++; }
+    if keep_matrix() == 4.0 and keep_matrix() == 4.0 { score++; }
+    int* p = static_addr();
+    *p = 8;
+    if *static_addr() == 8 { score++; }
+    return score;
+}

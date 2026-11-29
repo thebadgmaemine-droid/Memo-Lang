@@ -79,6 +79,10 @@ enum class RuntimeFn {
   Sum,
   MatrixEqual, // `==` / `!=` on matrices.
   CheckShape,  // A matrix stored into a shaped type (matrix<float, 2, 3>).
+  Throw,          // Exceptions (try / catch / throw).
+  Pending,
+  TakeException,
+  CheckUncaught,
   Retain,
   Release,
   StrConcat,
@@ -139,6 +143,15 @@ public:
   [[nodiscard]] llvm::Function *functionFor(const FunctionDef &function) const;
   // The global for a module-level variable, or null if `symbol` isn't one.
   [[nodiscard]] llvm::GlobalVariable *globalFor(std::uint32_t symbol) const;
+  // A static local's storage (2026-11-29): a module global holding its
+  // value, registered so globalFor() finds it, plus an `initialized` flag.
+  // Made on first use; a matrix is released by memo.fini like a global.
+  struct StaticSlot {
+    llvm::GlobalVariable *value;
+    llvm::GlobalVariable *initialized;
+  };
+  StaticSlot staticLocal(std::uint32_t symbol, const Type *type,
+                         const std::string &name);
   // Maps a semantic type to its LLVM type (null if it can't be lowered).
   llvm::Type *lowerType(const Type *type);
   // An LLVM function type for `function` (null after reporting an error).
@@ -183,6 +196,7 @@ private:
   // Symbol ids are small, never DenseMap's reserved ~0u / ~0u - 1 keys.
   llvm::DenseMap<std::uint32_t, llvm::GlobalVariable *> globals_{};
   std::vector<llvm::GlobalVariable *> matrixGlobals_{}; // Released by fini.
+  llvm::DenseMap<std::uint32_t, llvm::GlobalVariable *> staticFlags_{};
   llvm::StringMap<llvm::Constant *> strings_{};
   // Indexed by RuntimeFn; null until first used.
   std::array<llvm::Function *, kRuntimeFnCount> runtimeFns_{};

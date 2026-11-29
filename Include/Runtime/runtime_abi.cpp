@@ -32,6 +32,10 @@ struct State {
   std::deque<std::string> strings; // Concatenation results; stable addresses.
   std::string lastResult;
   bool echo = true;
+  // A `throw` in progress (memolang_rt_throw): compiled code checks this
+  // after each call and unwinds to the nearest `catch`.
+  bool pending = false;
+  std::string exception;
 };
 
 State &state() {
@@ -90,6 +94,8 @@ void memolang_rt_begin(void) {
   s.runtime = std::make_unique<Runtime>();
   s.strings.clear();
   s.lastResult.clear();
+  s.pending = false;
+  s.exception.clear();
 }
 
 int memolang_rt_end(void) {
@@ -141,6 +147,31 @@ double memolang_rt_sum(MemoMatrix *m) {
 
 std::int32_t memolang_rt_matrix_equal(MemoMatrix *a, MemoMatrix *b) {
   return guarded([&] { return rt().matequal(get(a), get(b)) ? 1 : 0; });
+}
+
+void memolang_rt_throw(const char *message) {
+  State &s = state();
+  s.pending = true;
+  s.exception = message ? message : "";
+}
+
+std::int32_t memolang_rt_pending(void) { return state().pending ? 1 : 0; }
+
+const char *memolang_rt_take_exception(void) {
+  State &s = state();
+  s.pending = false;
+  s.strings.push_back(std::move(s.exception));
+  s.exception.clear();
+  return s.strings.back().c_str();
+}
+
+void memolang_rt_check_uncaught(void) {
+  State &s = state();
+  if (!s.pending)
+    return;
+  // The interpreter's text (Interpreter::run).
+  std::string message = "uncaught exception: " + s.exception;
+  memolang_rt_panic(message.c_str());
 }
 
 void memolang_rt_check_shape(MemoMatrix *m, std::int64_t rows,

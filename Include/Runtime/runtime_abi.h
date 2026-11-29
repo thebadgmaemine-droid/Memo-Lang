@@ -61,6 +61,16 @@ const char *memolang_rt_bool_to_str(std::int32_t value);
 
 // 1 if the matrices are equal (Runtime::matequal), else 0. Releases neither.
 std::int32_t memolang_rt_matrix_equal(MemoMatrix *a, MemoMatrix *b);
+// Exceptions (2026-11-29). `throw` sets a pending exception; compiled code
+// checks memolang_rt_pending() after each call to a MemoLang function and,
+// if set, releases what its scopes hold and goes to the nearest `catch`
+// (which takes the message) or returns to its caller. After memo.init and
+// main(), memolang_rt_check_uncaught() stops the program with
+// "uncaught exception: <message>" if one is still pending.
+void memolang_rt_throw(const char *message);
+std::int32_t memolang_rt_pending(void);
+const char *memolang_rt_take_exception(void);
+void memolang_rt_check_uncaught(void);
 // Panics with "a RxC matrix doesn't fit '<type>'" unless `m` has `rows`
 // rows and `cols` columns (-1 = any). Called where a matrix whose shape
 // wasn't known at compile time goes into a shaped type. Releases nothing.

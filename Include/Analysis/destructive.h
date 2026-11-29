@@ -105,6 +105,9 @@ private:
                    Flow &flow);
   // `case`: like an `if` with one branch per arm (and the `else`).
   void analyzeCase(const CaseStmt &stmt, Flow &flow);
+  // `try`: the catch block starts from any point where the try block could
+  // throw (a `throw`, or a call to a MemoLang function), merged.
+  void analyzeTry(const TryStmt &stmt, Flow &flow);
   void evaluate(const Expr &expr, Flow &flow);
   void use(const NameExpr &name, Flow &flow);
   void consume(const Expr &operand, const Node &consumer, Flow &flow);
@@ -132,6 +135,8 @@ private:
   std::unordered_map<const Statement *, std::vector<LoopResult>> loopCache_;
   std::unordered_set<const Expr *> consumed_;
   std::vector<std::vector<Flow>> breakFlows_; // One list per enclosing loop.
+  // One list per enclosing `try`: the states where it could throw.
+  std::vector<std::vector<Flow>> throwFlows_;
 };
 
 } // namespace MemoLang

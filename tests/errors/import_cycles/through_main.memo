@@ -1,0 +1,2 @@
+# Helper for tests/errors/import_cycles.memo.
+import "../import_cycles.memo";   # expect-error: 1: import cycle: import_cycles.memo -> import_cycles/through_main.memo -> import_cycles.memo

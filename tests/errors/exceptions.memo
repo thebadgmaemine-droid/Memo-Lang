@@ -1,0 +1,10 @@
+# try / catch / throw syntax errors (parse only).
+def f(int x) {
+    try { x = 1; }
+    x = 2;   # expect-error: 5: expected 'catch' after the 'try' block
+    catch { }   # expect-error: 5: 'catch' without a matching 'try'
+    throw "no semicolon"   # expect-error: 25: expected ';' after 'throw'
+}
+def g() {
+    try { } catch 3 { }   # expect-error: 19: expected '{' to start a block
+}

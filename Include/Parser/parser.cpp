@@ -468,11 +468,9 @@ void Parser::parseStatementInto(StmtList &out) {
     error(tok_.range(), "'import' is only allowed at the top level of a file");
     skipUnsupported();
     return;
-  case TokenKind::TOK_TRY:
   case TokenKind::TOK_CATCH:
-  case TokenKind::TOK_THROW:
-    error(tok_.range(),
-          "'" + std::string(tok_.spelling()) + "' is not supported yet");
+    // `try` takes its `catch`; one here has no `try` before it.
+    error(tok_.range(), "'catch' without a matching 'try'");
     skipUnsupported();
     return;
   default:
@@ -505,6 +503,16 @@ std::unique_ptr<Statement> Parser::parseStatement() {
     return parseFor();
   case TokenKind::TOK_CASE:
     return parseCase();
+  case TokenKind::TOK_TRY:
+    return parseTry();
+  case TokenKind::TOK_THROW: {
+    // throw := 'throw' expr ';'
+    consume();
+    auto value = parseExpression();
+    if (!value || !expect(TokenKind::TOK_SEMICOLON, "after 'throw'"))
+      return nullptr;
+    return make<ThrowStmt>(loc, std::move(value));
+  }
   case TokenKind::TOK_RETURN:
     return parseReturn();
   case TokenKind::TOK_IF:
@@ -884,6 +892,27 @@ std::unique_ptr<Statement> Parser::parseWhile() {
   if (!parseBlock(body))
     return nullptr;
   return make<WhileStmt>(loc, std::move(condition), std::move(body));
+}
+
+// try := 'try' block 'catch' [ IDENT ] block
+std::unique_ptr<Statement> Parser::parseTry() {
+  SourceLocation loc = consume().location();
+  StmtList tryBody;
+  if (!parseBlock(tryBody))
+    return nullptr;
+  if (!check(TokenKind::TOK_CATCH)) {
+    error(tok_.range(), "expected 'catch' after the 'try' block");
+    return nullptr;
+  }
+  consume();
+  std::string variable;
+  if (check(TokenKind::TOK_IDENTIFIER))
+    variable = std::string(consume().spelling());
+  StmtList catchBody;
+  if (!parseBlock(catchBody))
+    return nullptr;
+  return make<TryStmt>(loc, std::move(tryBody), std::move(variable),
+                       std::move(catchBody));
 }
 
 // expr_or_assign := expr [ assign_op expr ] ';'

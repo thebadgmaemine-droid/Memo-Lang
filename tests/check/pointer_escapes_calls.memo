@@ -1,0 +1,23 @@
+# Escapes through calls and `*pp = ...` (2026-11-29): each function gets a
+# summary of which pointer parameters it keeps (stores outside, passes to a
+# kept parameter) or returns; callers are checked against it. Safe cases at
+# the end must give no error.
+int* keep = none;
+int keep_val = 0;
+def early_caller() { int x = 1; stash(&x); }   # expect-error: 39: 'stash' keeps its parameter 'p' after it returns, so it can't be given the address of local 'x'
+def stash(int* p) { keep = p; }
+def relay(int* p) { stash(p); }
+def via_relay() { int x = 1; int* q = &x; relay(q); }   # expect-error: 49: 'relay' keeps its parameter 'p' after it returns, so it can't be given the address of local 'x' ('q' may hold it)
+def id(int* p) -> int* { return p; }
+def through_id() -> int* { int x = 1; int* q = id(&x); return q; }   # expect-error: 63: returning 'q', which may hold the address of local 'x', from 'through_id'
+def direct_id() -> int* { int x = 1; return id(&x); }   # expect-error: 45: returning a pointer that may hold the address of local 'x' from 'direct_id'
+def set_out(int** out) { int x = 1; *out = &x; }   # expect-error: 44: storing the address of local 'x' through 'out', which may point outside 'set_out'
+def set_global() { int x = 1; int** pp = &keep; *pp = &x; }   # expect-error: 55: storing the address of local 'x' through 'pp', which may point outside 'set_global'
+def set_local() -> int* { int x = 1; int* q = &keep_val; int** pp = &q; *pp = &x; return q; }   # expect-error: 90: returning 'q', which may hold the address of local 'x', from 'set_local'
+def rec(int* p, int n) -> void { if n > 0 { rec(p, n - 1); } else { keep = p; } }
+def via_rec() { int x = 1; rec(&x, 3); }   # expect-error: 32: 'rec' keeps its parameter 'p' after it returns, so it can't be given the address of local 'x'
+def safe_callee(int* p) -> int { return *p; }
+def ok_read() -> int { int x = 1; return safe_callee(&x); }
+def ok_id_global() -> int* { return id(&keep_val); }
+def ok_local_only() -> int { int x = 1; int* q = none; int** pp = &q; *pp = &x; return *q; }
+def ok_static() { static int s = 0; stash(&s); }

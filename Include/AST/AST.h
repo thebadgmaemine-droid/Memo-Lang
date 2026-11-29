@@ -43,6 +43,7 @@ class FloatLiteral;
 class StringLiteral;
 class InterpolatedString;
 class BooleanLiteral;
+class NoneLiteral;
 class UnaryExpr;
 class BinaryExpr;
 class CallExpr;
@@ -58,6 +59,8 @@ class WhileStmt;
 class BreakStmt;
 class ForStmt;
 class CaseStmt;
+class ThrowStmt;
+class TryStmt;
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -72,6 +75,7 @@ enum class NodeKind {
   StringLiteral,
   InterpolatedString,
   BooleanLiteral,
+  NoneLiteral, // Expressions stay between FirstExpr and LastExpr.
   UnaryExpr,
   BinaryExpr,
   CallExpr,
@@ -91,12 +95,13 @@ enum class NodeKind {
   BreakStmt,
   ForStmt,
   CaseStmt,
+  ThrowStmt,
+  TryStmt,
   FirstStmt = ExprStmt,
-  LastStmt = CaseStmt,
+  LastStmt = TryStmt,
 
   // Type expressions
   TypeExpr,
-  NoneExpr,
 };
 
 enum class BinaryOp {
@@ -247,6 +252,8 @@ public:
   virtual void visit(const BreakStmt &) = 0;
   virtual void visit(const ForStmt &) = 0;
   virtual void visit(const CaseStmt &) = 0;
+  virtual void visit(const ThrowStmt &) = 0;
+  virtual void visit(const TryStmt &) = 0;
   virtual void visit(const NoneLiteral &) = 0;
   enum class State { // State is along with visitors, then revisited in analysis
                      // for consume flags
@@ -415,15 +422,21 @@ private:
 // ---------------------------------------------------------------------------
 // Literals
 // ---------------------------------------------------------------------------
+// `none`: the null pointer. Its type converts to any pointer type
+// (TypeContext::noneType); following it is a run-time error.
+// 2026-11-29: moved to the top of the literals. Its NodeKind must stay
+// between FirstExpr and LastExpr (it is an expression), and clone() is
+// required: macros and imports copy expressions.
 class NoneLiteral final : public Expr {
-  public:
-  NoneLiteral() : Expr(NodeKind::NoneExpr) {}
-  void accept(Visitor& v) const override { v.visit(*this); }
+public:
+  NoneLiteral() : Expr(NodeKind::NoneLiteral) {}
+
   [[nodiscard]] std::unique_ptr<Expr> clone() const override {
-  auto copy = std::make_unique<NoneLiteral>();
-  copy->setRange(range());
-  return copy;
-}
+    auto c = std::make_unique<NoneLiteral>();
+    c->setRange(range());
+    return c;
+  }
+  void accept(Visitor &v) const override { v.visit(*this); }
 };
 
 class IntegerLiteral final : public Expr {
@@ -989,6 +1002,59 @@ private:
   std::vector<CaseArm> arms_;
   std::vector<std::unique_ptr<Statement>> elseBody_;
   bool hasElse_;
+};
+
+// `throw message;` (2026-11-29): `message` is a str. The nearest enclosing
+// `try` (in this function or a caller) catches it; uncaught, the program
+// stops with "uncaught exception: <message>". Built-in run-time errors
+// (shape mismatch, division by zero, ...) are not exceptions and can't be
+// caught.
+class ThrowStmt final : public Statement {
+public:
+  explicit ThrowStmt(std::unique_ptr<Expr> value)
+      : Statement(NodeKind::ThrowStmt), value_(std::move(value)) {
+    assert(value_ && "ThrowStmt value must not be null");
+  }
+  [[nodiscard]] const Expr &value() const noexcept MEMOLANG_LIFETIMEBOUND {
+    return *value_;
+  }
+  void accept(Visitor &v) const override { v.visit(*this); }
+
+private:
+  std::unique_ptr<Expr> value_;
+};
+
+// `try { ... } catch e { ... }` or `catch { ... }` (2026-11-29). If the
+// `try` block throws, the rest of it is skipped and the `catch` block runs,
+// with `e` (a str) holding the message.
+class TryStmt final : public Statement {
+public:
+  TryStmt(std::vector<std::unique_ptr<Statement>> tryBody,
+          std::string catchVariable,
+          std::vector<std::unique_ptr<Statement>> catchBody)
+      : Statement(NodeKind::TryStmt), tryBody_(std::move(tryBody)),
+        catchVariable_(std::move(catchVariable)),
+        catchBody_(std::move(catchBody)) {}
+
+  [[nodiscard]] std::span<const std::unique_ptr<Statement>>
+  tryBody() const noexcept MEMOLANG_LIFETIMEBOUND {
+    return tryBody_;
+  }
+  // Empty for `catch { ... }`.
+  [[nodiscard]] const std::string &
+  catchVariable() const noexcept MEMOLANG_LIFETIMEBOUND {
+    return catchVariable_;
+  }
+  [[nodiscard]] std::span<const std::unique_ptr<Statement>>
+  catchBody() const noexcept MEMOLANG_LIFETIMEBOUND {
+    return catchBody_;
+  }
+  void accept(Visitor &v) const override { v.visit(*this); }
+
+private:
+  std::vector<std::unique_ptr<Statement>> tryBody_;
+  std::string catchVariable_;
+  std::vector<std::unique_ptr<Statement>> catchBody_;
 };
 
 // One parsed source file.

@@ -1,0 +1,6 @@
+# A throw nothing catches stops the program, like a run-time error.
+# expect-runtime-error: uncaught exception: bad 2
+
+def main() -> int {
+    throw f"bad {1 + 1}";
+}

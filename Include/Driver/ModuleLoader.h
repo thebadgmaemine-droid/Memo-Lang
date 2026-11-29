@@ -14,13 +14,26 @@
 //
 // Rules:
 //   - The path is relative to the folder of the file that imports it.
-//   - Each file is loaded once, however many files import it, so an import
-//     cycle (a imports b, b imports a) is harmless.
+//   - Each file is loaded once, however many files import it (a "diamond":
+//     b and c both import d, which is merged once).
+//   - An import cycle (a imports b, b imports a, or a file importing
+//     itself) is an error, reported at the import that closes it with the
+//     whole cycle: "import cycle: a.memo -> b.memo -> a.memo". (2026-11-29:
+//     cycles used to be skipped silently, and then one file's module-level
+//     code could run before the code it depended on.) A file is "loading"
+//     while its own imports are loaded and "loaded" once merged; meeting a
+//     loading file again means a cycle.
 //   - Code runs dependencies first: a file's module-level statements run
 //     before those of every file that imports it, in import order.
 //   - Everything is in one namespace: two files defining the same function
-//     name is a "redefinition" error, pointing into the second file.
-//   - Macros stay in their own file (expansion happens per file).
+//     name is a "redefinition" error, pointing into the second file. No
+//     `import x as y` / qualified names yet (decided 2026-11-29: they need
+//     a real module representation in sema, codegen and the interpreter).
+//   - Macros stay in their own file (decided 2026-11-29): each file has its
+//     own macro expander, and the importing file is expanded before its
+//     imports are read. Cross-file macros would need the imports found
+//     first and a rule for which macros a file exports.
+//   - --dump-tokens / --dump-expanded show the main file only.
 // Errors in an imported file name that file (every location carries its
 // FileID).
 //

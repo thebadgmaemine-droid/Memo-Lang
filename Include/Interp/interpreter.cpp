@@ -355,6 +355,7 @@ Interpreter::Result Interpreter::run() {
   try {
     frames_.clear();
     globals_.clear();
+    statics_.clear();
     frames_.push_back(Frame{}); // Module-level code; its names are globals.
     const FunctionDef *mainFunction = nullptr;
     for (const auto &stmt : module_.body) {
@@ -375,10 +376,13 @@ Interpreter::Result Interpreter::run() {
     result.ok = true;
   } catch (const RuntimeError &error) {
     result.error = error.message;
+  } catch (const Thrown &thrown) {
+    result.error = "uncaught exception: " + thrown.message;
   }
   // Release everything, so the statistics show what was never freed.
   frames_.clear();
   globals_.clear();
+  statics_.clear();
   returnValue_ = std::monostate{};
   return result;
 }
@@ -393,6 +397,15 @@ Value Interpreter::callFunction(const FunctionDef &function,
   ++callDepth_;
   frames_.push_back(Frame{&function, {}});
   frames_.back().scopes.emplace_back();
+  // An exception leaving the call (`throw`, or a run-time error) must still
+  // release this call's locals, since a `try` further up may carry on.
+  struct FrameGuard {
+    Interpreter &interp;
+    ~FrameGuard() {
+      interp.frames_.pop_back(); // Locals are released here.
+      --interp.callDepth_;
+    }
+  } guard{*this};
   const auto &params = sema_.parameterSymbols(function);
   for (std::size_t i = 0; i < params.size() && i < args.size(); ++i)
     declare(params[i].value, std::move(args[i]));
@@ -402,8 +415,6 @@ Value Interpreter::callFunction(const FunctionDef &function,
   Value result =
       flow == Flow::Return ? std::move(returnValue_) : Value{std::monostate{}};
   returnValue_ = std::monostate{};
-  frames_.pop_back(); // Locals are released here.
-  --callDepth_;
   return result;
 }
 
@@ -457,6 +468,21 @@ Interpreter::Flow Interpreter::exec(const Statement &stmt) {
     auto id = sema_.declaredSymbol(decl);
     if (!id)
       fail("internal error: '" + decl.name() + "' was never declared");
+    if (sema_.symbol(*id).isStatic) {
+      // A static local: initialized once, the first time it runs; every
+      // later call sees the same cell (and its current value).
+      std::shared_ptr<Cell> &cell = statics_[id->value];
+      if (!cell) {
+        Value value = decl.init() ? eval(*decl.init())
+                                  : defaultValue(decl.resolvedType());
+        cell = std::make_shared<Cell>(
+            Cell{convertTo(std::move(value), decl.resolvedType(),
+                           decl.init() ? decl.init()->resolvedType()
+                                       : nullptr)});
+      }
+      frames_.back().scopes.back()[id->value] = cell;
+      return Flow::Normal;
+    }
     Value value = decl.init() ? eval(*decl.init())
                               : defaultValue(decl.resolvedType());
     declare(id->value,
@@ -526,9 +552,38 @@ Interpreter::Flow Interpreter::exec(const Statement &stmt) {
     return execFor(static_cast<const ForStmt &>(stmt));
   case NodeKind::CaseStmt:
     return execCase(static_cast<const CaseStmt &>(stmt));
+  case NodeKind::ThrowStmt: {
+    Value message = eval(static_cast<const ThrowStmt &>(stmt).value());
+    throw Thrown{std::get<std::string>(message)};
+  }
+  case NodeKind::TryStmt:
+    return execTry(static_cast<const TryStmt &>(stmt));
   default:
     return Flow::Normal; // Function definitions run only when called.
   }
+}
+
+// If the try block throws, the scopes it was in are released on the way
+// out (execBody, callFunction), then the catch block runs with the message.
+Interpreter::Flow Interpreter::execTry(const TryStmt &stmt) {
+  std::string message;
+  try {
+    return execBody(stmt.tryBody());
+  } catch (Thrown &thrown) {
+    message = std::move(thrown.message);
+  }
+  frames_.back().scopes.emplace_back(); // Holds the catch variable.
+  Flow flow = Flow::Normal;
+  try {
+    if (auto id = sema_.catchVariable(stmt))
+      declare(id->value, std::move(message));
+    flow = execBody(stmt.catchBody());
+  } catch (...) {
+    frames_.back().scopes.pop_back();
+    throw;
+  }
+  frames_.back().scopes.pop_back();
+  return flow;
 }
 
 Interpreter::RangeBounds Interpreter::evalRange(const Expr &rangeCall) {

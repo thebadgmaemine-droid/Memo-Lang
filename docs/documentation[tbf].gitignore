@@ -93,7 +93,12 @@ unary -  +  ~  ++  --
 pointer prefix &  *  (so *p ** 2 is (*p) ** 2, and -*p is -(*p))
 14
 call f(x), cast x as float, postfix ++ --  (so *f() is *(f()), and *p as float is *(p as float): write (*p) as float)
-The lexer recognizes try, catch and throw, but they aren't supported yet.
+Exceptions (2026-11-29)
+try { ... } catch e { ... }   (or catch { ... } without a name)
+throw "message";   throw f"bad value {x}";
+The message is a str; e is a str that exists only in the catch block. An exception goes up through function calls to the nearest try; if nothing catches it, the program stops with "uncaught exception: message". Built-in run-time errors (mismatched matrix shapes, division by zero, ...) are not exceptions and can't be caught. Matrices held by the scopes and calls an exception leaves are freed.
+Static locals: static int calls = 0; inside a function is one variable shared by every call, set the first time its declaration runs.
+Pointers can't let a local's address outlive its function in any way the compiler can see: return, globals and statics, other pointer variables, *pp = &x, and functions that keep or return their pointer parameters.
 Loops and case (2026-11-29)
 for i in range(10) { }   for i in range(a, b) { }   for i in range(10, 0, -2) { }
 range(...) works like Python's (integers, not u64; a step of 0 is an error) and can only be used in a for or with in. The range is evaluated once; i is a new variable each iteration, so changing it doesn't change the loop.
@@ -105,7 +110,7 @@ Interpolated strings (2026-11-28)
 f"x = {x}, mean = {m:.2f}, {{literal braces}}"  is a str. Each {expression} becomes text: integers in decimal, floats like "main() returned" prints them (2.5, 0.1000000015 for an f32), bools as true/false, strings as they are. A float can take :.N or :.Nf for N decimals (up to 20). Matrices and pointers can't be interpolated (use matrix_sum(copy(m)) for a number). Inside {...} there can be no quotes or braces: put a string in a variable first. Escapes are the same as in "...".
 Imports (2026-11-28)
 import "lib/geometry.memo";  or  import geometry;  (meaning "geometry.memo")
-Only at the top level. The path is relative to the importing file. The imported file's functions, externs and variables join the program: there is one namespace, so two files defining the same name is a "redefinition" error. Each file is loaded once, however often it is imported, so import cycles are harmless. Module-level code runs dependencies first. Macros stay in the file that defines them.
+Only at the top level. The path is relative to the importing file. The imported file's functions, externs and variables join the program: there is one namespace, so two files defining the same name is a "redefinition" error. Each file is loaded once, however often it is imported. Import cycles (a imports b, b imports a, or a file importing itself) are errors: "import cycle: a.memo -> b.memo -> a.memo". Module-level code runs dependencies first. Macros stay in the file that defines them, and there are no namespaces or import x as y yet.
 Team notes: add comments here.
 Semantic rules
 • Names must be declared before use; an inner block may shadow an outer name.

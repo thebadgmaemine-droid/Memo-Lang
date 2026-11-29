@@ -1,0 +1,26 @@
+# Static locals outlive every call, like globals: their own address may
+# leave the function, but they can't hold a local's address.
+def ok_address() -> int* {
+    static int s = 0;
+    return &s;
+}
+def ok_counter() -> int {
+    static int calls = 0;
+    calls += 1;
+    return calls;
+}
+def bad_init() {
+    int x = 1;
+    static int* s = &x;   # expect-error: 21: static local 's' can't hold the address of local 'x'
+}
+def bad_assign() {
+    int x = 1;
+    static int* s = none;
+    s = &x;   # expect-error: 9: static local 's' can't hold the address of local 'x'
+}
+def bad_via() {
+    int x = 1;
+    int* q = &x;
+    static int* s = none;
+    s = q;   # expect-error: 9: static local 's' can't hold the address of local 'x' ('q' may hold it)
+}

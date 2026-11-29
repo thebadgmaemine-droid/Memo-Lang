@@ -46,6 +46,11 @@ struct Symbol {
   bool isParameter = false; // kind == Parameter.
   bool isLocal = false;     // Declared inside a function.
   bool isConst = false;     // Flagged by source and returns error if not possible
+  // `static` inside a function (2026-11-29): one variable shared by every
+  // call, initialized the first time its declaration runs. It outlives any
+  // call, so its address may leave the function, and it never holds a
+  // local's address; as a matrix it is never consumed early.
+  bool isStatic = false;
   
   // `&name` appears somewhere: a pointer may read the variable, so
   // destructive analysis never consumes (moves out of) it.
@@ -99,6 +104,9 @@ public:
   parameterSymbols(const FunctionDef &function) const MEMOLANG_LIFETIMEBOUND;
   // The loop variable a `for` declares (2026-11-29).
   [[nodiscard]] std::optional<SymbolId> forVariable(const ForStmt &loop) const;
+  // The variable `catch e` declares (a str), or nothing for `catch { }`.
+  [[nodiscard]] std::optional<SymbolId>
+  catchVariable(const TryStmt &stmt) const;
   // True if `expr` calls the built-in range(): range(n), range(a, b) or
   // range(a, b, step). Semantic analysis allows it only as a `for` iterable
   // and on the right of `in` / `not in`, so later passes find it only there.
@@ -128,6 +136,7 @@ private:
   void analyzeReturn(const ReturnStmt &ret);
   void analyzeFor(const ForStmt &loop);
   void analyzeCase(const CaseStmt &stmt);
+  void analyzeTry(const TryStmt &stmt);
   void checkCondition(const Expr &condition, std::string_view what);
   // The type of something that can be assigned to or have its address taken
   // (a variable or `*pointer`), or errorType() after reporting why not.
@@ -137,13 +146,43 @@ private:
   // The direct form; `q = &x; return q;` goes through the escape checks below.
   [[nodiscard]] const Symbol *addressedLocal(const Expr &value) const MEMOLANG_LIFETIMEBOUND;
 
-  // Indirect escapes (2026-11-29): `q = &x; return q;` and `g = q` with g a
-  // global. Each pointer variable records what it is given (locals by `&x`,
-  // other pointer variables); returns and stores into globals are checked
-  // when the function's body is done. See checkEscapes() in sema.cpp.
+  // Indirect escapes (2026-11-29): a local's address leaving its function
+  // through a pointer variable, a call, or `*pp = ...`. Each pointer
+  // variable records what it is given; returns, stores into globals and
+  // statics, arguments to kept parameters and stores through pointers are
+  // checked when the function's body is done. See checkEscapes().
+  struct PointerSources {
+    std::vector<std::uint32_t> locals; // `&x`: x's symbol (not static).
+    std::vector<std::uint32_t> vars;   // Pointer variables it was copied from.
+    // Calls whose result it is: what they return depends on the callee's
+    // summary, known only when every function is done.
+    std::vector<const CallExpr *> calls;
+    bool unknown = false; // Something not followed (`&global`, `*p`, ...).
+  };
+  enum class EscapeKind {
+    Return,   // `return value;`
+    Store,    // Into a global or static local.
+    Argument, // To a parameter the callee keeps.
+    Through,  // `*pp = value`.
+  };
+  // What a pointer-valued expression may point to.
+  [[nodiscard]] PointerSources pointerSources(const Expr &value) const;
   void recordPointerAssign(std::uint32_t pointer, const Expr &value);
-  void recordEscapeCheck(const Expr &value, std::string global);
-  void checkEscapes(FunctionContext &context);
+  void recordDerefAssign(const Expr &through, const Expr &value);
+  void recordEscapeCheck(const Expr &value, EscapeKind kind,
+                         std::string target,
+                         const FunctionDef *callee = nullptr,
+                         std::size_t param = 0);
+  // One round over a finished function: updates its summary (returns true
+  // if it changed) and, with `report`, reports the escapes.
+  bool checkEscapes(FunctionContext &context, bool report);
+  // After every function is analyzed: summaries to a fixed point, then the
+  // errors.
+  void runEscapeChecks();
+  // The arguments of each analyzed call, by the callee's parameter index.
+  std::unordered_map<const CallExpr *, std::vector<const Expr *>> callArgs_;
+  // Each analyzed function's records, kept until runEscapeChecks().
+  std::vector<std::unique_ptr<FunctionContext>> finishedFunctions_;
 
   // Expressions
   const Type *inferName(const NameExpr &name);
@@ -175,6 +214,7 @@ private:
   std::unordered_map<const NameExpr *, SymbolId> resolutions_;
   std::unordered_map<const DeclareVar *, SymbolId> declarations_;
   std::unordered_map<const ForStmt *, SymbolId> forVariables_;
+  std::unordered_map<const TryStmt *, SymbolId> catchVariables_;
   bool rangeAllowed_ = false; // See inferAllowingRange().
   std::unordered_map<const FunctionDef *, std::unique_ptr<FunctionInfo>>
       functions_;

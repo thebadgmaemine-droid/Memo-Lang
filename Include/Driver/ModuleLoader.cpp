@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <string>
 #include <system_error>
-#include <unordered_set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -30,7 +30,9 @@ class Loader {
 public:
   Loader(SourceManager &sources, DiagnosticEngine &diags)
       : sources_(sources), diags_(diags) {
-    loaded_.insert(SourceManager::mainFileID().id);
+    // The main file is the start of every import chain.
+    states_[SourceManager::mainFileID().id] = State::Loading;
+    chain_.push_back(SourceManager::mainFileID());
   }
 
   // Loads the files `importer` (parsed from `importerFile`) imports, their
@@ -57,7 +59,10 @@ public:
         continue;
       }
       std::string readError;
-      FileID file = sources_.loadFile(path.string(), readError);
+      // One spelling for every file: forward slashes, no `..` (diagnostics
+      // and cycle messages print it).
+      FileID file = sources_.loadFile(path.lexically_normal().generic_string(),
+                                      readError);
       if (!file.isValid()) {
         diags_.error(import.range, "can't import " +
                                        quoteForMessage(import.path) + ": " +
@@ -65,14 +70,25 @@ public:
         ok_ = false;
         continue;
       }
-      if (!loaded_.insert(file.id).second)
-        continue; // Already merged, or it's on the way here (a cycle).
+      auto state = states_.find(file.id);
+      if (state != states_.end() && state->second == State::Loaded)
+        continue; // Imported before (e.g. by two files): merged once.
+      if (state != states_.end()) {
+        // Still loading: it is on the chain that led here, so this import
+        // closes a cycle. Name the whole cycle, not just this file.
+        reportCycle(import, file);
+        continue;
+      }
 
+      states_[file.id] = State::Loading;
+      chain_.push_back(file);
       Lexer lexer(sources_, diags_, file);
       MacroExpander expander(lexer, diags_);
       Parser parser(expander, diags_);
       Module imported = parser.parseModule(path.stem().string());
       load(imported, file, depth + 1); // Its dependencies come first.
+      chain_.pop_back();
+      states_[file.id] = State::Loaded;
       for (auto &stmt : imported.body)
         merged_.push_back(std::move(stmt));
     }
@@ -84,9 +100,36 @@ public:
   [[nodiscard]] bool ok() const noexcept { return ok_; }
 
 private:
+  // "error: import cycle: a.memo -> b.memo -> a.memo", at the import that
+  // closes it. Paths are shown relative to the main file's folder.
+  void reportCycle(const Import &import, FileID file) {
+    fs::path base =
+        fs::path(sources_.fileName(SourceManager::mainFileID())).parent_path();
+    auto display = [&](FileID id) {
+      fs::path name = fs::path(sources_.fileName(id)).lexically_normal();
+      fs::path relative = name.lexically_relative(base);
+      return (relative.empty() ? name : relative).generic_string();
+    };
+    std::string cycle;
+    bool inCycle = false;
+    for (FileID link : chain_) {
+      inCycle = inCycle || link == file;
+      if (inCycle)
+        cycle += display(link) + " -> ";
+    }
+    cycle += display(file);
+    diags_.error(import.range, "import cycle: " + cycle);
+    ok_ = false;
+  }
+
+  enum class State {
+    Loading, // On the current import chain: its imports are being loaded.
+    Loaded,  // Parsed, its imports loaded, its statements merged.
+  };
   SourceManager &sources_;
   DiagnosticEngine &diags_;
-  std::unordered_set<std::uint32_t> loaded_; // FileIDs already merged.
+  std::unordered_map<std::uint32_t, State> states_; // By FileID.
+  std::vector<FileID> chain_; // The import chain from the main file to here.
   std::vector<std::unique_ptr<Statement>> merged_;
   bool ok_ = true;
 };

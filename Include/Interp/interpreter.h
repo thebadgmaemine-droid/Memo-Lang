@@ -109,6 +109,12 @@ private:
   RangeBounds evalRange(const Expr &rangeCall);
   Flow execFor(const ForStmt &loop);
   Flow execCase(const CaseStmt &stmt);
+  // `throw message;` raises a Thrown; `try` catches it. Built-in run-time
+  // errors are RuntimeErrors instead, so `catch` doesn't see them.
+  struct Thrown {
+    std::string message;
+  };
+  Flow execTry(const TryStmt &stmt);
   // The operand types tell u64 bits apart from int64 ones.
   Value applyBinary(BinaryOp op, const Value &lhs, const Value &rhs,
                     const Type *lhsType, const Type *rhsType);
@@ -134,6 +140,9 @@ private:
   runtime::Runtime &runtime_;
   Mode mode_;
   Scope globals_;
+  // Static locals: one cell per variable for the whole run, created the
+  // first time its declaration runs; each call's scope refers to it.
+  Scope statics_;
   std::vector<Frame> frames_;
   Value returnValue_;
   int callDepth_ = 0;

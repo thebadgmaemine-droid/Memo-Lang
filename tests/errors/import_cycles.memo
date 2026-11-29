@@ -1,0 +1,8 @@
+# Import cycles are errors (2026-11-29). Each is reported at the import that
+# closes it, in the helper file (tests/errors/import_cycles/) that contains
+# it, with the whole cycle. A file imported twice without a cycle is fine.
+import "import_cycles/through_main.memo";   # imports this file back
+import "import_cycles/b.memo";              # b -> c -> b
+import "import_cycles/self.memo";           # imports itself
+import "import_cycles/left.memo";           # left and right both import
+import "import_cycles/right.memo";          # base: merged once, no error
