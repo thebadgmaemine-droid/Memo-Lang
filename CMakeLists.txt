@@ -302,12 +302,34 @@ if(MEMOLANG_BUILD_TESTS)
   # The same programs compiled (-c), linked and run natively, so code
   # generation is held to the interpreter's results (tests/native.cmake).
   if(MEMOLANG_USE_LLVM)
+    # The compiler that links the test programs. MSVC's cl.exe only links
+    # inside a Visual Studio command prompt (it needs its LIB environment,
+    # which ctest doesn't have), and defaults to the static C runtime while
+    # MemoLangRuntime uses the DLL one (/MD). So on MSVC link with LLVM's own
+    # clang++, which finds the Visual Studio libraries itself, asking for
+    # the DLL runtime (2026-11-30).
+    set(native_cxx ${CMAKE_CXX_COMPILER})
+    set(native_link_extra "")
+    if(MSVC)
+      find_program(MEMOLANG_NATIVE_CLANG clang++
+                   HINTS ${LLVM_TOOLS_BINARY_DIR} NO_DEFAULT_PATH)
+      if(MEMOLANG_NATIVE_CLANG)
+        set(native_cxx ${MEMOLANG_NATIVE_CLANG})
+        set(native_link_extra -fms-runtime-lib=dll)
+      else()
+        message(WARNING "clang++ not found next to LLVM "
+                        "(${LLVM_TOOLS_BINARY_DIR}): native/* tests will "
+                        "try cl.exe, which only links from a Visual Studio "
+                        "command prompt")
+      endif()
+    endif()
     foreach(test_file ${run_test_files})
       get_filename_component(test_name ${test_file} NAME_WE)
       add_test(NAME native/${test_name}
                COMMAND ${CMAKE_COMMAND}
                        -DMEMOLANG=$<TARGET_FILE:MemoLang>
-                       -DCXX=${CMAKE_CXX_COMPILER}
+                       -DCXX=${native_cxx}
+                       "-DLINK_EXTRA=${native_link_extra}"
                        -DSOURCE=${test_file}
                        -DWORKDIR=${CMAKE_BINARY_DIR}/native-tests
                        -P ${CMAKE_SOURCE_DIR}/tests/native.cmake)
