@@ -73,6 +73,10 @@ bool CodegenFunction::isMatrix(const Type *type) {
   return isKind(type, Type::Kind::Matrix);
 }
 
+bool CodegenFunction::isString(const Type *type) {
+  return isKind(type, Type::Kind::Str);
+}
+
 bool CodegenFunction::reachable() const {
   const llvm::BasicBlock *block = builder_.GetInsertBlock();
   return block && !block->hasTerminator();
@@ -108,7 +112,11 @@ void CodegenFunction::declareLocal(std::uint32_t symbol, const Type *type,
   llvm::AllocaInst *slot = createEntryAlloca(lowered, name);
   emitLifetimeStart(builder_, slot);
   builder_.CreateStore(initial, slot);
-  scopes_.back().track(slot, isMatrix(type));
+  if (isString(type))
+    builder_.CreateCall(cgm_.runtime(RuntimeFn::StrRetain), {initial});
+  scopes_.back().track(slot, isMatrix(type)   ? LifetimeScope::Owns::Matrix
+                             : isString(type) ? LifetimeScope::Owns::String
+                                              : LifetimeScope::Owns::Nothing);
   locals_[symbol] = Slot{slot, type};
 }
 
@@ -177,6 +185,24 @@ void CodegenFunction::release(llvm::Value *matrix) {
 
 void CodegenFunction::retain(llvm::Value *matrix) {
   builder_.CreateCall(cgm_.runtime(RuntimeFn::Retain), {matrix});
+}
+
+void CodegenFunction::storeReplacing(llvm::Value *value, const Slot &slot) {
+  if (!isMatrix(slot.type) && !isString(slot.type)) {
+    builder_.CreateStore(value, slot.address);
+    return;
+  }
+  // Retained before the old value is released, in case they're the same.
+  if (isString(slot.type))
+    builder_.CreateCall(cgm_.runtime(RuntimeFn::StrRetain), {value});
+  // Also through a pointer: the variable pointed to owned the old value.
+  llvm::Value *old =
+      builder_.CreateLoad(cgm_.lowerType(slot.type), slot.address, "old");
+  builder_.CreateStore(value, slot.address);
+  if (isString(slot.type))
+    builder_.CreateCall(cgm_.runtime(RuntimeFn::StrRelease), {old});
+  else
+    release(old);
 }
 
 void CodegenFunction::emitCleanupsDownTo(std::size_t depth) {
@@ -339,7 +365,131 @@ void CodegenFunction::finish() {
   scopes_.clear();
 }
 
+// A statement that may make or drop strings runs between a mark and a sweep
+// of the runtime's string pool (runtime_abi.h). One that leaves by `return`,
+// `break` or an exception skips its sweep; an enclosing one (here or in a
+// caller) frees what it left.
 void CodegenFunction::emitStatement(const Statement &stmt) {
+  // A `return` never reaches its sweep: what it leaves, the caller sweeps.
+  if (stmt.kind() == NodeKind::ReturnStmt || !touchesStrings(stmt)) {
+    statementPool_ = nullptr;
+    emitStatementInPool(stmt);
+    return;
+  }
+  llvm::Value *mark = builder_.CreateCall(cgm_.runtime(RuntimeFn::StrMark), {},
+                                          "str.mark");
+  statementPool_ = mark;
+  emitStatementInPool(stmt);
+  statementPool_ = nullptr;
+  if (reachable())
+    builder_.CreateCall(cgm_.runtime(RuntimeFn::StrSweep),
+                        {mark, builder_.getInt32(0)});
+}
+
+bool CodegenFunction::touchesStrings(
+    std::span<const std::unique_ptr<Statement>> body) const {
+  for (const auto &stmt : body)
+    if (touchesStrings(*stmt))
+      return true;
+  return false;
+}
+
+bool CodegenFunction::touchesStrings(const Statement &stmt) const {
+  switch (stmt.kind()) {
+  case NodeKind::ExprStmt:
+    return touchesStrings(static_cast<const ExprStmt &>(stmt).expr());
+  case NodeKind::DeclareVar: {
+    // A str variable going out of scope lets its string go.
+    const auto &decl = static_cast<const DeclareVar &>(stmt);
+    return isString(decl.resolvedType()) ||
+           (decl.init() && touchesStrings(*decl.init()));
+  }
+  case NodeKind::AssignStmt: {
+    const auto &assign = static_cast<const AssignStmt &>(stmt);
+    return isString(assign.target().resolvedType()) ||
+           touchesStrings(assign.target()) || touchesStrings(assign.value());
+  }
+  case NodeKind::ReturnStmt: {
+    const Expr *value = static_cast<const ReturnStmt &>(stmt).value();
+    return value && touchesStrings(*value);
+  }
+  case NodeKind::IfStmt: {
+    const auto &ifStmt = static_cast<const IfStmt &>(stmt);
+    return touchesStrings(ifStmt.condition()) ||
+           touchesStrings(ifStmt.thenBody()) ||
+           touchesStrings(ifStmt.elseBody());
+  }
+  case NodeKind::WhileStmt: {
+    const auto &loop = static_cast<const WhileStmt &>(stmt);
+    return touchesStrings(loop.condition()) || touchesStrings(loop.body());
+  }
+  case NodeKind::ForStmt: {
+    const auto &loop = static_cast<const ForStmt &>(stmt);
+    return touchesStrings(loop.iterable()) || touchesStrings(loop.body());
+  }
+  case NodeKind::CaseStmt: {
+    const auto &caseStmt = static_cast<const CaseStmt &>(stmt);
+    if (touchesStrings(caseStmt.subject()) ||
+        touchesStrings(caseStmt.elseBody()))
+      return true;
+    for (const CaseArm &arm : caseStmt.arms())
+      if (touchesStrings(arm.body))
+        return true;
+    return false;
+  }
+  case NodeKind::ThrowStmt:
+    return touchesStrings(static_cast<const ThrowStmt &>(stmt).value());
+  case NodeKind::TryStmt:
+    return true; // The catch variable gets a new string.
+  default:
+    return false;
+  }
+}
+
+bool CodegenFunction::touchesStrings(const Expr &expr) const {
+  switch (expr.kind()) {
+  case NodeKind::InterpolatedString:
+    return true;
+  case NodeKind::UnaryExpr:
+    return touchesStrings(static_cast<const UnaryExpr &>(expr).operand());
+  case NodeKind::BinaryExpr: {
+    // Iterative on the left spine, like Destructive::evaluate.
+    const Expr *e = &expr;
+    while (e->kind() == NodeKind::BinaryExpr) {
+      const auto &binary = static_cast<const BinaryExpr &>(*e);
+      if ((binary.op() == BinaryOp::Add && isString(binary.resolvedType())) ||
+          touchesStrings(binary.rhs()))
+        return true;
+      e = &binary.lhs();
+    }
+    return touchesStrings(*e);
+  }
+  case NodeKind::CallExpr: {
+    // A MemoLang function may make strings, or drop a global's; an extern
+    // may return one. Built-ins and other externs (matrix operations) don't.
+    const auto &call = static_cast<const CallExpr &>(expr);
+    if (isString(call.resolvedType()))
+      return true;
+    if (call.callee().kind() == NodeKind::NameExpr)
+      if (auto id = cgm_.getSema().symbolFor(
+              static_cast<const NameExpr &>(call.callee()))) {
+        const sema::Symbol &symbol = cgm_.getSema().symbol(*id);
+        if (symbol.function && !symbol.function->isExtern())
+          return true;
+      }
+    for (const auto &arg : call.args())
+      if (touchesStrings(*arg))
+        return true;
+    return false;
+  }
+  case NodeKind::CastExpr:
+    return touchesStrings(static_cast<const CastExpr &>(expr).value());
+  default:
+    return false;
+  }
+}
+
+void CodegenFunction::emitStatementInPool(const Statement &stmt) {
   switch (stmt.kind()) {
   case NodeKind::ExprStmt: {
     const Expr &expr = static_cast<const ExprStmt &>(stmt).expr();
@@ -413,7 +563,7 @@ void CodegenFunction::emitDeclareVar(const DeclareVar &decl) {
                               decl.init()->resolvedType(), type)
                     : defaultValue(type);
     if (initial)
-      builder_.CreateStore(initial, slot.value);
+      storeReplacing(initial, Slot{slot.value, type});
     builder_.CreateBr(done);
     builder_.SetInsertPoint(done);
     return;
@@ -425,7 +575,10 @@ void CodegenFunction::emitDeclareVar(const DeclareVar &decl) {
   if (!value)
     return;
   if (llvm::GlobalVariable *global = cgm_.globalFor(id->value)) {
-    builder_.CreateStore(value, global); // A module-level variable.
+    if (isString(type))
+      storeReplacing(value, Slot{global, type}); // A module-level variable.
+    else
+      builder_.CreateStore(value, global);
     return;
   }
   declareLocal(id->value, type, decl.name(), value);
@@ -466,16 +619,7 @@ void CodegenFunction::emitAssign(const AssignStmt &assign) {
   }
   if (!value)
     return;
-  if (isMatrix(slot.type)) {
-    // The new value replaces the old one, which is released (also through
-    // a pointer: the variable pointed to owned the old matrix).
-    llvm::Value *old =
-        builder_.CreateLoad(cgm_.lowerType(slot.type), slot.address, "old");
-    builder_.CreateStore(value, slot.address);
-    release(old);
-  } else {
-    builder_.CreateStore(value, slot.address);
-  }
+  storeReplacing(value, slot); // The old value is released.
 }
 // The text of one embedded value in an interpolated string, made by the
 // runtime's *_to_str functions, which format exactly as the interpreter does
@@ -553,6 +697,7 @@ void CodegenFunction::emitIf(const IfStmt &ifStmt) {
 }
 
 void CodegenFunction::emitWhile(const WhileStmt &loop) {
+  llvm::Value *pool = statementPool_;
   llvm::LLVMContext &context = cgm_.getLLVMContext();
   auto *condBlock = llvm::BasicBlock::Create(context, "while.cond", function_);
   auto *bodyBlock = llvm::BasicBlock::Create(context, "while.body", function_);
@@ -560,6 +705,9 @@ void CodegenFunction::emitWhile(const WhileStmt &loop) {
   builder_.CreateBr(condBlock);
 
   builder_.SetInsertPoint(condBlock);
+  if (pool) // What the last iteration (and its test) made and dropped.
+    builder_.CreateCall(cgm_.runtime(RuntimeFn::StrSweep),
+                        {pool, builder_.getInt32(1)});
   builder_.CreateCondBr(emitExpr(loop.condition()), bodyBlock, exit);
 
   builder_.SetInsertPoint(bodyBlock);
@@ -622,6 +770,7 @@ void CodegenFunction::emitFor(const ForStmt &loop) {
                              "declared");
     return;
   }
+  llvm::Value *pool = statementPool_;
   const Type *varType = cgm_.getSema().symbol(*id).type;
   RangeValues range = emitRange(loop.iterable());
   llvm::LLVMContext &context = cgm_.getLLVMContext();
@@ -635,6 +784,9 @@ void CodegenFunction::emitFor(const ForStmt &loop) {
   builder_.CreateBr(condBlock);
 
   builder_.SetInsertPoint(condBlock);
+  if (pool) // What the last iteration made and dropped.
+    builder_.CreateCall(cgm_.runtime(RuntimeFn::StrSweep),
+                        {pool, builder_.getInt32(1)});
   llvm::Value *current = builder_.CreateLoad(builder_.getInt64Ty(), counter);
   llvm::Value *upward =
       builder_.CreateICmpSGT(range.step, builder_.getInt64(0));

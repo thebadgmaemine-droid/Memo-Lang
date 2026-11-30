@@ -87,6 +87,10 @@ enum class RuntimeFn {
   Release,
   StrConcat,
   StrCompare,
+  StrRetain,  // String lifetimes (runtime_abi.h): a variable holds a string,
+  StrRelease, // or lets it go;
+  StrMark,    // a statement that may make or drop strings begins,
+  StrSweep,   // or ends.
   IntToStr,   // Interpolated strings (runtime_abi.h).
   FloatToStr,
   BoolToStr,

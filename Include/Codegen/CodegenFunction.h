@@ -16,6 +16,12 @@
 //     release their operands, so a consumed matrix is freed the moment the
 //     operation using it is done. Scopes release what their variables still
 //     hold when they end (LifetimeUtils.h).
+//   - Strings the runtime makes are counted only by the variables holding
+//     them: storing one retains it, overwriting it or leaving its scope
+//     releases it. Values in flight hold nothing; a statement that may make
+//     or drop strings is bracketed by memolang_rt_str_mark / _sweep, which
+//     frees what no variable took (runtime_abi.h). Loops also sweep before
+//     each test of their condition. (2026-11-30)
 //--------------------------------------------------------------------------
 // 2026-11-17: added.
 #include <cstdint>
@@ -56,6 +62,13 @@ public:
 
 private:
   // Statements
+  void emitStatementInPool(const Statement &stmt);
+  // Whether `stmt` (or anything in it) may make a string or let one go, and
+  // so needs a mark / sweep around it.
+  [[nodiscard]] bool touchesStrings(const Statement &stmt) const;
+  [[nodiscard]] bool touchesStrings(const Expr &expr) const;
+  [[nodiscard]] bool touchesStrings(
+      std::span<const std::unique_ptr<Statement>> body) const;
   void emitDeclareVar(const DeclareVar &decl);
   void emitAssign(const AssignStmt &assign);
   void emitReturn(const ReturnStmt &ret);
@@ -135,11 +148,16 @@ private:
   void panicIf(llvm::Value *condition, const std::string &message);
   void release(llvm::Value *matrix);
   void retain(llvm::Value *matrix);
+  // Stores `value` into a slot of type `type`, which already holds a value:
+  // the new one is retained and the old one released (matrix references
+  // aren't retained, the value expression's reference moves in).
+  void storeReplacing(llvm::Value *value, const Slot &slot);
   void emitCleanupsDownTo(std::size_t depth);
 
   [[nodiscard]] bool reachable() const;
   [[nodiscard]] const Type *returnType() const;
   [[nodiscard]] static bool isMatrix(const Type *type);
+  [[nodiscard]] static bool isString(const Type *type);
 
   CodegenModule &cgm_;
   TypeContext &types_;
@@ -166,6 +184,10 @@ private:
   // releases them.
   std::vector<llvm::Value *> liveTemps_{};
   std::unordered_map<std::uint32_t, Slot> locals_{};
+  // The mark (memolang_rt_str_mark's depth) of the statement emitStatement
+  // is about to emit, or null if it has none. A loop reads it first thing,
+  // to sweep before each test of its condition.
+  llvm::Value *statementPool_ = nullptr;
 };
 
 } // namespace MemoLang
