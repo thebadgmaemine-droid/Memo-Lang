@@ -5,3 +5,19 @@ CompileFlags:
   Add:
     - -I/usr/lib/llvm-23/include
     - -std=c++20
+---
+# runtime_cuda.cu. The copied compile_commands.json is from the CPU build, so
+# clangd borrows a .cpp file's flags for it; these only affect the editor
+# (nvcc builds the file). Errors here are not build or link errors.
+#   -DMEMOLANG_RUNTIME_CUDA=1  runtime.h's CUDA-only members (CudaState, cuda_)
+#   --cuda-host-only           skip clang's GPU (nvptx) pass
+# clang's CUDA mode pre-includes __clang_cuda_runtime_wrapper.h (threadIdx,
+# blockIdx, ...), which needs the cuRAND headers: libcurand-dev-13-1. Without
+# them that fatal error is hidden and the file parses wrong (std::string
+# shows up as int).
+If:
+  PathMatch: .*\.cu
+CompileFlags:
+  Add:
+    - -DMEMOLANG_RUNTIME_CUDA=1
+    - --cuda-host-only
