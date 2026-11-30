@@ -41,7 +41,10 @@ if(NOT status EQUAL 0 OR NOT EXISTS "${link_file}")
   message(FATAL_ERROR "FAIL: no link response file ('${link_file}')")
 endif()
 
-execute_process(COMMAND "${CXX}" "${object}" "@${link_file}" -o "${program}"
+# LINK_EXTRA (optional): flags for the linking compiler, e.g.
+# -fms-runtime-lib=dll for clang++ on Windows (CMakeLists.txt).
+execute_process(COMMAND "${CXX}" ${LINK_EXTRA} "${object}" "@${link_file}"
+                        -o "${program}"
                 RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT status EQUAL 0)
   message(FATAL_ERROR "FAIL: linking ${object}:\n${out}${err}")
