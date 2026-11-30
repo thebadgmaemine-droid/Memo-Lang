@@ -76,4 +76,5 @@ MatrixRef Runtime::scale(const Matrix &, double) { notImplemented("scale"); }
 double Runtime::sum(const Matrix &) const { notImplemented("sum"); }
 bool Runtime::matequal(const Matrix &, const Matrix &) const { notImplemented("matequal"); }
 
+
 } // namespace MemoLang::runtime
