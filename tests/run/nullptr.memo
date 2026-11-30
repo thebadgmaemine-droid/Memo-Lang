@@ -1,0 +1,21 @@
+# `nullptr` is another spelling of `none` (2026-11-30): same type, same
+# value, so the two compare equal and either can be given to any pointer.
+# expect-result: 5
+
+def find(int* p, bool give) -> int* {
+    if give { return p; }
+    return nullptr;
+}
+
+def main() -> int {
+    int score = 0;
+    int x = 3;
+    int* p = nullptr;
+    if p == none { score++; }
+    if p is nullptr { score++; }
+    p = &x;
+    if p != nullptr { score++; }
+    if find(p, false) == none { score++; }
+    if *find(p, true) == 3 { score++; }
+    return score;
+}

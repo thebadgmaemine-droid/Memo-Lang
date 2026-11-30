@@ -1,0 +1,93 @@
+# Strings made at run time in compiled code are freed once nothing holds
+# them (runtime_abi.h: retained by variables, swept per statement). These
+# are the cases where freeing too early would show: a string still being
+# used by an expression when a call drops it, strings kept across loop
+# iterations, through pointers, statics, parameters, returns and catch.
+# expect-result: 12
+
+str g = "start";
+
+def replace_global(int n) -> int {
+    g = f"g{n}";
+    return n;
+}
+
+def echo(str s) -> str {
+    str local = s + "!";
+    return local;
+}
+
+def keep() -> str {
+    static str kept = f"{1 + 1}";
+    kept = kept + "+";
+    return kept;
+}
+
+def build(int n) -> str {
+    str acc = "";
+    int i = 0;
+    while i < n {
+        acc = f"{acc}{i}";
+        i++;
+    }
+    return acc;
+}
+
+def main() -> int {
+    int score = 0;
+
+    # `g` is read, then the call replaces it: the old text must survive
+    # until the concatenation is done.
+    g = f"old{1}";
+    str both = g + f"{replace_global(7)}" + g;
+    if both == "old17g7" { score++; }
+
+    if echo(f"{2}{3}") == "23!" { score++; }
+    if build(5) == "01234" { score++; }
+
+    str s = f"a{1}";
+    str* p = &s;
+    *p = f"{*p}b";
+    if s == "a1b" { score++; }
+
+    keep();
+    if keep() == "2++" { score++; }
+
+    str msg = "";
+    try {
+        throw f"bad {42}";
+    } catch e {
+        msg = e;
+    }
+    if msg == "bad 42" { score++; }
+
+    # Many iterations: each makes and drops strings.
+    str last = "";
+    for i in range(100000) {
+        str t = f"{i}-{i * 2}";
+        last = t;
+    }
+    if last == "99999-199998" { score++; }
+
+    int k = 0;
+    while f"{k}" != "50" { k++; }
+    if k == 50 { score++; }
+
+    case f"{k}" {
+        "49" { }
+        "50" { score++; }
+    }
+
+    str same = f"x{1}";
+    same = same;
+    if same == "x1" { score++; }
+
+    str joined = "";
+    for i in range(3) {
+        joined += f"[{i}]";
+    }
+    if joined == "[0][1][2]" { score++; }
+
+    if f"{g}{both}" == "g7old17g7" { score++; }
+    return score;
+}
