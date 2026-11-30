@@ -19,6 +19,7 @@
 // 2026-11-25: macros. The parser reads from the MacroExpander;
 // --dump-expanded prints the tokens after expansion.
 // 2026-11-29: --print-link-flags; --version names the matrix runtime.
+// 2026-11-30: --print-link-file, for build paths with spaces.
 // ---------------------------------------------------------------------------
 #include <cmath>
 #include <filesystem>
@@ -162,12 +163,16 @@ void printUsage(std::ostream &out) {
          "  -S              Write assembly for this machine (.s)\n"
          "  -c              Write an object file (.o). Link it with the runtime:\n"
          "                  c++ prog.o $(MemoLang --print-link-flags) -o prog\n"
+         "                  or, if the paths have spaces:\n"
+         "                  c++ prog.o @\"$(MemoLang --print-link-file)\" -o prog\n"
          "  -o <file>       Output file (\"-\" = standard output)\n"
          "  -O0 .. -O3      Optimization level (default -O0)\n"
          "\n"
          "  --print-link-flags  Print what to link a -c object file with: the\n"
          "                  matrix runtime library (and the CUDA libraries in\n"
          "                  a CUDA build)\n"
+         "  --print-link-file   Print the path of a response file (@file) with\n"
+         "                  the same arguments, each quoted\n"
          "  --version       Print the compiler version and matrix runtime\n"
          "  --help          Show this message\n";
 }
@@ -242,6 +247,9 @@ int runDriver(int argc, char **argv) {
       return 0;
     } else if (arg == "--print-link-flags") {
       printLinkFlags(std::cout);
+      return 0;
+    } else if (arg == "--print-link-file") {
+      std::cout << MEMOLANG_LINK_FILE << '\n';
       return 0;
     } else if (arg == "--help" || arg == "-h") {
       printUsage(std::cout);

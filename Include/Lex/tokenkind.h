@@ -96,7 +96,7 @@
   TOK(TOK_CASE, "case")                                                        \
   TOK(TOK_SIZEOF, "sizeof")                                                    \
   TOK(TOK_MACRO, "macro")                                                      \
-  TOK(TOK_NULLPTR, "nullptr")
+  TOK(TOK_NULLPTR, "nullptr") /* The same as `none`. */
                                                      
   
 namespace MemoLang {

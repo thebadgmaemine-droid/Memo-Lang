@@ -1290,6 +1290,7 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
     return make<SizeOfExpr>(loc, std::move(target));
   }
   case TokenKind::TOK_NONE:
+  case TokenKind::TOK_NULLPTR: // Another spelling of `none` (2026-11-30).
     consume();
     return make<NoneLiteral>(loc);
   case TokenKind::UNKNOWN_TOKEN_SYNTAX_ERROR:
