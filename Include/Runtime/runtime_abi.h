@@ -48,13 +48,29 @@ double memolang_rt_sum(MemoMatrix *m);
 void memolang_rt_retain(MemoMatrix *m);
 void memolang_rt_release(MemoMatrix *m);
 
-// Strings are immutable, NUL-terminated and never freed before the program
-// ends (concatenation results are kept until memolang_rt_end()).
+// Strings are immutable and NUL-terminated. Each string the runtime returns
+// is a temporary: it lives until the end of the statement that made it,
+// unless a variable takes it with memolang_rt_str_retain(); the variable
+// gives it back with memolang_rt_str_release() when overwritten or out of
+// scope. Retaining or releasing a string literal (or any string the runtime
+// didn't make) does nothing.
+//
+// Compiled code brackets each statement that may make or drop strings with
+// depth = memolang_rt_str_mark() ... memolang_rt_str_sweep(depth, 0), which
+// frees the strings no variable holds that were made during it. A loop also
+// calls memolang_rt_str_sweep(depth, 1) before each test of its condition.
+// A string dropped during a statement but made before it may still be in use
+// by an enclosing statement, so an enclosing sweep frees it. (2026-11-30;
+// before, every string was kept until memolang_rt_end().)
 const char *memolang_rt_str_concat(const char *a, const char *b);
+void memolang_rt_str_retain(const char *text);
+void memolang_rt_str_release(const char *text);
+std::int64_t memolang_rt_str_mark(void);
+void memolang_rt_str_sweep(std::int64_t depth, std::int32_t keep);
 std::int32_t memolang_rt_str_compare(const char *a, const char *b);
 // Text of a value inside an interpolated string (f"x = {x}"), formatted by
 // runtime::formatInt/formatFloat/formatBool exactly as the interpreter does.
-// Kept like concatenation results. `precision` < 0 means the default form.
+// Temporaries, like concatenation results. `precision` < 0 means the default form.
 const char *memolang_rt_int_to_str(std::int64_t value, std::int32_t isUnsigned);
 const char *memolang_rt_float_to_str(double value, std::int32_t precision);
 const char *memolang_rt_bool_to_str(std::int32_t value);

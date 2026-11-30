@@ -5,6 +5,32 @@ All notable changes to MemoLang. Versions follow `project(VERSION ...)` in
 
 ## [Unreleased]
 
+### Fixed (2026-11-30)
+- Compiled code no longer keeps every string it makes until the program
+  ends (a loop building 2M f-strings peaked at 331 MB; now 4 MB). Strings the
+  runtime makes are reference-counted by the variables holding them
+  (`memolang_rt_str_retain` / `_release`, ignored for literals), and each
+  statement that may make or drop strings is bracketed by
+  `memolang_rt_str_mark` / `_sweep`, which frees what no variable took;
+  loops also sweep before each test of their condition. A string dropped
+  while an enclosing expression may still be using it (`g + f()` where `f`
+  reassigns `g`) waits for that expression's statement. Pure string churn is
+  about 40% slower at -O2 (0.39 s -> 0.55 s for 2M iterations); code without
+  strings is unchanged.
+- `nullptr` was a keyword the parser rejected ("expected an expression"); it
+  is now another spelling of `none`.
+
+### Added (2026-11-30)
+- `MemoLang --print-link-file`: the path of a response file with the link
+  arguments, each quoted. `c++ prog.o $(MemoLang --print-link-flags)` breaks
+  when the build path has spaces (the shell splits the output);
+  `c++ prog.o @"$(MemoLang --print-link-file)" -o prog` doesn't.
+- `native/<name>` tests: every `tests/run/*.memo` program is also compiled
+  with `-c`, linked through the response file and run, and must give the
+  interpreter's `expect-result` / `expect-runtime-error`
+  (`tests/native.cmake`; LLVM builds only).
+- Tests: `run/nullptr`, `run/string_lifetimes`.
+
 ### Added (2026-11-29, later)
 - `try { } catch e { }` / `catch { }` and `throw message;` (a str). In the
   interpreter a C++ exception that releases every scope it leaves; in

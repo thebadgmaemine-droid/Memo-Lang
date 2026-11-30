@@ -19,6 +19,7 @@
 // 2026-11-25: macros. The parser reads from the MacroExpander;
 // --dump-expanded prints the tokens after expansion.
 // 2026-11-29: --print-link-flags; --version names the matrix runtime.
+// 2026-11-30: --print-link-file, for build paths with spaces.
 // ---------------------------------------------------------------------------
 #include <cmath>
 #include <filesystem>
@@ -68,6 +69,7 @@ struct Options {
   std::string emit;       // "llvm", "bc", "asm" or "obj".
   std::string outputPath; // -o; empty = derived from the input name.
   unsigned optLevel = 0;
+  std::string cpu = "generic"; // -march=
 };
 
 std::string mib(std::uint64_t bytes) {
@@ -162,12 +164,19 @@ void printUsage(std::ostream &out) {
          "  -S              Write assembly for this machine (.s)\n"
          "  -c              Write an object file (.o). Link it with the runtime:\n"
          "                  c++ prog.o $(MemoLang --print-link-flags) -o prog\n"
+         "                  or, if the paths have spaces:\n"
+         "                  c++ prog.o @\"$(MemoLang --print-link-file)\" -o prog\n"
          "  -o <file>       Output file (\"-\" = standard output)\n"
          "  -O0 .. -O3      Optimization level (default -O0)\n"
+         "  -march=<cpu>    CPU to generate code for: generic (default, runs\n"
+         "                  anywhere), native (this machine) or an LLVM CPU\n"
+         "                  name such as znver4 or skylake\n"
          "\n"
          "  --print-link-flags  Print what to link a -c object file with: the\n"
          "                  matrix runtime library (and the CUDA libraries in\n"
          "                  a CUDA build)\n"
+         "  --print-link-file   Print the path of a response file (@file) with\n"
+         "                  the same arguments, each quoted\n"
          "  --version       Print the compiler version and matrix runtime\n"
          "  --help          Show this message\n";
 }
@@ -236,12 +245,21 @@ int runDriver(int argc, char **argv) {
     } else if (arg.size() == 3 && arg.starts_with("-O") && arg[2] >= '0' &&
                arg[2] <= '3') {
       options.optLevel = static_cast<unsigned>(arg[2] - '0');
+    } else if (arg.starts_with("-march=")) {
+      options.cpu = std::string(arg.substr(7));
+      if (options.cpu.empty()) {
+        std::cerr << "error: -march= needs a CPU name\n";
+        return 2;
+      }
     } else if (arg == "--version") {
       std::cout << "MemoLang " MEMOLANG_VERSION "\n"
                    "runtime: " MEMOLANG_RUNTIME_NAME "\n";
       return 0;
     } else if (arg == "--print-link-flags") {
       printLinkFlags(std::cout);
+      return 0;
+    } else if (arg == "--print-link-file") {
+      std::cout << MEMOLANG_LINK_FILE << '\n';
       return 0;
     } else if (arg == "--help" || arg == "-h") {
       printUsage(std::cout);
@@ -320,6 +338,7 @@ int runDriver(int argc, char **argv) {
               : options.outputPath;
       CodegenOptions codegenOptions;
       codegenOptions.optLevel = options.optLevel;
+      codegenOptions.cpu = options.cpu;
       llvm::LLVMContext context;
       CodegenAction codegen(action, context,
                             CodegenInputs{types, diags, sema, destructive},

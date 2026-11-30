@@ -370,6 +370,22 @@ llvm::FunctionCallee CodegenModule::runtime(RuntimeFn fn) {
     name = "memolang_rt_str_compare";
     signature = type(i32, {ptr, ptr});
     break;
+  case RuntimeFn::StrRetain:
+    name = "memolang_rt_str_retain";
+    signature = type(voidTy, {ptr});
+    break;
+  case RuntimeFn::StrRelease:
+    name = "memolang_rt_str_release";
+    signature = type(voidTy, {ptr});
+    break;
+  case RuntimeFn::StrMark:
+    name = "memolang_rt_str_mark";
+    signature = type(i64, {});
+    break;
+  case RuntimeFn::StrSweep:
+    name = "memolang_rt_str_sweep";
+    signature = type(voidTy, {i64, i32});
+    break;
   case RuntimeFn::IPow:
     name = "memolang_rt_ipow";
     signature = type(i64, {i64, i64});
