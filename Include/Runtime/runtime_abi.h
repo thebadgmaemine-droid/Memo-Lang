@@ -125,3 +125,4 @@ void setEchoResult(bool echo);
 } // namespace MemoLang::runtime_abi
 
 #endif // MEMOLANG_RUNTIME_ABI_H_
+
