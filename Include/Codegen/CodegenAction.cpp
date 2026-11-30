@@ -11,6 +11,7 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
+#include <llvm/MC/MCSubtargetInfo.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
@@ -19,6 +20,7 @@
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/SubtargetFeature.h>
 #include <llvm/TargetParser/Triple.h>
 
 #include "AST/AST.h"
@@ -82,6 +84,20 @@ bool CodegenAction::execute(const Module &ast, const std::string &outputPath) {
   if (failed() || !module_)
     return false;
 
+  // Record the CPU on every defined function, as clang does. The passes
+  // already see it through the TargetMachine; the attributes keep it in
+  // .ll/.bc output so llc or clang compile that for the same CPU.
+  if (targetMachine_ && targetMachine_->getTargetCPU() != "generic") {
+    for (llvm::Function &function : *module_) {
+      if (function.isDeclaration())
+        continue;
+      function.addFnAttr("target-cpu", targetMachine_->getTargetCPU());
+      if (!targetMachine_->getTargetFeatureString().empty())
+        function.addFnAttr("target-features",
+                           targetMachine_->getTargetFeatureString());
+    }
+  }
+
   if (options_.optLevel > 0)
     optimize(*module_);
   return emitOutput(*module_, outputPath) && !failed();
@@ -117,8 +133,33 @@ bool CodegenAction::prepareTarget() {
   case 2: level = llvm::CodeGenOptLevel::Default; break;
   default: level = llvm::CodeGenOptLevel::Aggressive; break;
   }
+  // -march=: "native" asks the host for its CPU name and feature list
+  // (+avx2, +fma, ...). A named CPU implies its own features, so the feature
+  // string stays empty. The CPU is also the instruction scheduler's machine
+  // model, so this changes tuning as well as which instructions are allowed.
+  std::string cpu = options_.cpu.empty() ? "generic" : options_.cpu;
+  std::string features;
+  if (cpu == "native") {
+    cpu = llvm::sys::getHostCPUName().str();
+    if (cpu.empty())
+      cpu = "generic";
+    llvm::SubtargetFeatures hostFeatures;
+    for (const auto &feature : llvm::sys::getHostCPUFeatures())
+      hostFeatures.AddFeature(feature.getKey(), feature.getValue());
+    features = hostFeatures.getString();
+  }
+  // Validate against the target's CPU table. Built with "generic" because
+  // a subtarget built with an unknown name prints LLVM's own warning.
+  std::unique_ptr<llvm::MCSubtargetInfo> subtarget(
+      target->createMCSubtargetInfo(triple, "generic", ""));
+  if (subtarget && !subtarget->isCPUStringValid(cpu)) {
+    inputs_.diags.error(SourceRange{}, "unknown CPU '" + cpu +
+                                           "' for target '" + triple.str() +
+                                           "'");
+    return false;
+  }
   targetMachine_.reset(target->createTargetMachine(
-      triple, "generic", "", llvm::TargetOptions(), llvm::Reloc::PIC_,
+      triple, cpu, features, llvm::TargetOptions(), llvm::Reloc::PIC_,
       std::nullopt, level));
   if (!targetMachine_) {
     inputs_.diags.error(SourceRange{}, "can't create a target machine for '" +

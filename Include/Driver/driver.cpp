@@ -69,6 +69,7 @@ struct Options {
   std::string emit;       // "llvm", "bc", "asm" or "obj".
   std::string outputPath; // -o; empty = derived from the input name.
   unsigned optLevel = 0;
+  std::string cpu = "generic"; // -march=
 };
 
 std::string mib(std::uint64_t bytes) {
@@ -167,6 +168,9 @@ void printUsage(std::ostream &out) {
          "                  c++ prog.o @\"$(MemoLang --print-link-file)\" -o prog\n"
          "  -o <file>       Output file (\"-\" = standard output)\n"
          "  -O0 .. -O3      Optimization level (default -O0)\n"
+         "  -march=<cpu>    CPU to generate code for: generic (default, runs\n"
+         "                  anywhere), native (this machine) or an LLVM CPU\n"
+         "                  name such as znver4 or skylake\n"
          "\n"
          "  --print-link-flags  Print what to link a -c object file with: the\n"
          "                  matrix runtime library (and the CUDA libraries in\n"
@@ -241,6 +245,12 @@ int runDriver(int argc, char **argv) {
     } else if (arg.size() == 3 && arg.starts_with("-O") && arg[2] >= '0' &&
                arg[2] <= '3') {
       options.optLevel = static_cast<unsigned>(arg[2] - '0');
+    } else if (arg.starts_with("-march=")) {
+      options.cpu = std::string(arg.substr(7));
+      if (options.cpu.empty()) {
+        std::cerr << "error: -march= needs a CPU name\n";
+        return 2;
+      }
     } else if (arg == "--version") {
       std::cout << "MemoLang " MEMOLANG_VERSION "\n"
                    "runtime: " MEMOLANG_RUNTIME_NAME "\n";
@@ -328,6 +338,7 @@ int runDriver(int argc, char **argv) {
               : options.outputPath;
       CodegenOptions codegenOptions;
       codegenOptions.optLevel = options.optLevel;
+      codegenOptions.cpu = options.cpu;
       llvm::LLVMContext context;
       CodegenAction codegen(action, context,
                             CodegenInputs{types, diags, sema, destructive},

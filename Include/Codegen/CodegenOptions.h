@@ -8,10 +8,15 @@ namespace MemoLang {
 
 struct CodegenOptions {
   // 0 = no optimization; 1-3 run LLVM's O1-O3 pipelines.
-  // Compiler is set to loop if opt level is zero
   unsigned optLevel = 0;
   // Target triple; empty means the machine the compiler runs on.
   std::string targetTriple;
+  // -march=: the CPU to tune and select instructions for. "generic" runs on
+  // any machine of the triple's architecture; "native" means the CPU the
+  // compiler runs on (name and features detected); anything else is an LLVM
+  // CPU name such as "znver4" or "skylake". Native output may not run on
+  // older machines.
+  std::string cpu = "generic";
   // Run llvm::verifyModule on the generated module (cheap; keep it on).
   bool verify = true;
   // Report LLVM optimization remarks as notes.
