@@ -21,9 +21,9 @@
 // CUDA is set up on the first allocation, not in the constructor, so programs
 // without matrices still run on a machine with no GPU.
 //
-// Status (2026-12-01): allocate, release, the pool, zeros, random, matmul and
-// element access are implemented. The other operations still throw "not
-// implemented yet".
+// Status (2026-12-01): allocate, release, the pool, zeros, random, identity,
+// matmul and element access are implemented. The other operations still
+// throw "not implemented yet".
 //
 // History: stub 2026-11-29; allocation and pool 2026-12-01.
 // ---------------------------------------------------------------------------
@@ -186,7 +186,6 @@ void transposeOnDevice(cublasHandle_t blas, ElementType type, const void *src,
                                             std::int64_t cols, void *dst) {
   transposeOnDevice(blas, type, src, rows, cols, dst);
 }
-
 // out = x * y, all column-major, no transposes. x is out.rows x k, y is
 // k x out.cols.
 void gemm(cublasHandle_t blas, ElementType type, const ColumnMajor &x,
@@ -208,6 +207,43 @@ void gemm(cublasHandle_t blas, ElementType type, const ColumnMajor &x,
         static_cast<double *>(out.data), out.ld));
   }
 }
+
+// ---------------------------------------------------------------------------
+// Kernels
+// ---------------------------------------------------------------------------
+
+// Grid-stride loops: any n works with a capped grid, and one thread handles
+// several elements when n is larger than the grid.
+constexpr unsigned kThreadsPerBlock = 256;
+constexpr std::int64_t kMaxBlocks = 4096;
+
+unsigned blocksFor(std::int64_t count) {
+  std::int64_t blocks = (count + kThreadsPerBlock - 1) / kThreadsPerBlock;
+  return static_cast<unsigned>(blocks < kMaxBlocks ? blocks : kMaxBlocks);
+}
+
+// out[i][i] = 1 for an n x n row-major matrix. Element (i, i) is at
+// i * n + i = i * (n + 1). The rest must already be zero.
+template <typename T>
+__global__ void setDiagonal(T *out, std::int64_t n) {
+  const std::int64_t stride =
+      static_cast<std::int64_t>(blockDim.x) * gridDim.x;
+  for (std::int64_t i =
+           static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < n; i += stride)
+    out[i * (n + 1)] = T(1);
+}
+
+// Launch errors (bad configuration, no kernel image for this GPU) are
+// reported at once; errors while running surface at the next synchronizing
+// call.
+void checkLaunch(const char *kernel) {
+  cudaError_t status = cudaGetLastError();
+  if (status != cudaSuccess)
+    throw RuntimeError{std::string("CUDA: launching ") + kernel + ": " +
+                       cudaGetErrorString(status)};
+}
+
 
 } // namespace
 
@@ -425,8 +461,19 @@ MatrixRef Runtime::random(std::int64_t rows, std::int64_t cols,
   return m;
 }
 
-MatrixRef Runtime::identity(std::int64_t, ElementType) {
-  notImplemented("identity");
+// Zeros, then a kernel writes the diagonal. Like the CPU build, no time is
+// counted, and nothing waits: later work on the stream runs after it.
+MatrixRef Runtime::identity(std::int64_t n, ElementType type) {
+  MatrixRef m = allocate(n, n, type);
+  CUDA_CHECK(cudaMemsetAsync(m->device_, 0, m->bytes(), cuda_->stream));
+  if (type == ElementType::F32)
+    setDiagonal<<<blocksFor(n), kThreadsPerBlock, 0, cuda_->stream>>>(
+        static_cast<float *>(m->device_), n);
+  else
+    setDiagonal<<<blocksFor(n), kThreadsPerBlock, 0, cuda_->stream>>>(
+        static_cast<double *>(m->device_), n);
+  checkLaunch("setDiagonal");
+  return m;
 }
 
 MatrixRef Runtime::copy(const Matrix &) { notImplemented("copy"); }
