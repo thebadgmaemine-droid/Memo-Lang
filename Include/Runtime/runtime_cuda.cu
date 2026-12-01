@@ -22,8 +22,8 @@
 // without matrices still run on a machine with no GPU.
 //
 // Status (2026-12-01): allocate, release, the pool, zeros, random, identity,
-// matmul and element access are implemented. The other operations still
-// throw "not implemented yet".
+// copy, add, scale, matmul and element access are implemented. sum and
+// matequal still throw "not implemented yet".
 //
 // History: stub 2026-11-29; allocation and pool 2026-12-01.
 // ---------------------------------------------------------------------------
@@ -244,6 +244,53 @@ void checkLaunch(const char *kernel) {
                        cudaGetErrorString(status)};
 }
 
+// out[i] = op(in[i]) for every element: the base for element-wise
+// operations (scale now; relu and friends later).
+template <typename T, typename Op>
+__global__ void mapElements(const T *in, T *out, std::int64_t count, Op op) {
+  const std::int64_t stride =
+      static_cast<std::int64_t>(blockDim.x) * gridDim.x;
+  for (std::int64_t i =
+           static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < count; i += stride)
+    out[i] = op(in[i]);
+}
+
+// x * factor, computed in double and rounded to T, exactly as runtime.cpp's
+// scale does (set(i, j, at(i, j) * factor)). cublasSgeam would take a float
+// factor, so f32 results would differ from the CPU build whenever the factor
+// isn't exactly a float (0.1, say).
+struct ScaleBy {
+  double factor;
+  template <typename T> __device__ T operator()(T x) const {
+    return static_cast<T>(static_cast<double>(x) * factor);
+  }
+};
+
+// out = alpha * a + beta * b, element-wise, for rows x cols row-major
+// buffers. Element-wise, so the layout doesn't matter: cuBLAS sees each
+// buffer as column-major cols x rows, every leading dimension cols.
+// With alpha = 1 and beta = +-1 (the only use) the result matches
+// runtime.cpp's add bit for bit: multiplying by +-1 is exact, and for f32
+// the CPU's sum in double rounded to float equals the float sum (double has
+// enough bits that double rounding is harmless for one addition).
+void geam(cublasHandle_t blas, ElementType type, double alpha, const void *a,
+          double beta, const void *b, void *out, std::int64_t rows,
+          std::int64_t cols) {
+  if (type == ElementType::F32) {
+    const auto alphaF = static_cast<float>(alpha);
+    const auto betaF = static_cast<float>(beta);
+    CUBLAS_CHECK(cublasSgeam_64(blas, CUBLAS_OP_N, CUBLAS_OP_N, cols, rows,
+                                &alphaF, static_cast<const float *>(a), cols,
+                                &betaF, static_cast<const float *>(b), cols,
+                                static_cast<float *>(out), cols));
+  } else {
+    CUBLAS_CHECK(cublasDgeam_64(blas, CUBLAS_OP_N, CUBLAS_OP_N, cols, rows,
+                                &alpha, static_cast<const double *>(a), cols,
+                                &beta, static_cast<const double *>(b), cols,
+                                static_cast<double *>(out), cols));
+  }
+}
 
 } // namespace
 
@@ -398,7 +445,6 @@ MatrixRef Runtime::allocate(std::int64_t rows, std::int64_t cols,
                        " (" + std::to_string(bytes) +
                        " bytes): " + cudaGetErrorString(status)};
   }
-
   // Count it before wrapping: if the shared_ptr's control block can't be
   // allocated, it calls the deleter, and release() then undoes these.
   ++stats_.allocations;
@@ -476,7 +522,16 @@ MatrixRef Runtime::identity(std::int64_t n, ElementType type) {
   return m;
 }
 
-MatrixRef Runtime::copy(const Matrix &) { notImplemented("copy"); }
+// As in runtime.cpp, the clock starts before allocate.
+MatrixRef Runtime::copy(const Matrix &m) {
+  Clock::time_point start = Clock::now();
+  MatrixRef out = allocate(m.rows(), m.cols(), m.type());
+  CUDA_CHECK(cudaMemcpyAsync(out->device_, m.device_, m.bytes(),
+                             cudaMemcpyDeviceToDevice, cuda_->stream));
+  CUDA_CHECK(cudaStreamSynchronize(cuda_->stream));
+  stats_.otherMathMs += millisecondsSince(start);
+  return out;
+}
 
 
 // Row-major C (n x m) = A (n x k) * B (k x m). Read column-major, the three
@@ -500,11 +555,39 @@ MatrixRef Runtime::matmul(const Matrix &a, const Matrix &b) {
   return out;
 }
 
-MatrixRef Runtime::add(const Matrix &, const Matrix &, bool) {
-  notImplemented("add");
+// out = a + b or a - b: one geam (see geam above for why it matches the CPU).
+MatrixRef Runtime::add(const Matrix &a, const Matrix &b, bool subtract) {
+  if (a.rows() != b.rows() || a.cols() != b.cols())
+    throw RuntimeError{"matrix shapes don't match for '" +
+                       std::string(subtract ? "-" : "+") + "': " + shape(a) +
+                       " and " + shape(b)};
+  MatrixRef out = allocate(a.rows(), a.cols(), a.type());
+  auto start = Clock::now();
+  geam(cuda_->blas, a.type(), 1.0, a.device_, subtract ? -1.0 : 1.0,
+       b.device_, out->device_, a.rows(), a.cols());
+  CUDA_CHECK(cudaStreamSynchronize(cuda_->stream));
+  stats_.otherMathMs += millisecondsSince(start);
+  return out;
 }
 
-MatrixRef Runtime::scale(const Matrix &, double) { notImplemented("scale"); }
+// out = m * factor, with a kernel rather than geam: see ScaleBy.
+MatrixRef Runtime::scale(const Matrix &m, double factor) {
+  MatrixRef out = allocate(m.rows(), m.cols(), m.type());
+  auto start = Clock::now();
+  const std::int64_t count = m.rows() * m.cols();
+  if (m.type() == ElementType::F32)
+    mapElements<<<blocksFor(count), kThreadsPerBlock, 0, cuda_->stream>>>(
+        static_cast<const float *>(m.device_),
+        static_cast<float *>(out->device_), count, ScaleBy{factor});
+  else
+    mapElements<<<blocksFor(count), kThreadsPerBlock, 0, cuda_->stream>>>(
+        static_cast<const double *>(m.device_),
+        static_cast<double *>(out->device_), count, ScaleBy{factor});
+  checkLaunch("mapElements(scale)");
+  CUDA_CHECK(cudaStreamSynchronize(cuda_->stream));
+  stats_.otherMathMs += millisecondsSince(start);
+  return out;
+}
 
 double Runtime::sum(const Matrix &) const { notImplemented("sum"); }
 
