@@ -12,7 +12,6 @@
 #include "Runtime/runtime.h"
 
 #include <chrono>
-#include <cmath>
 #include <string>
 
 namespace MemoLang::runtime {
@@ -109,16 +108,12 @@ MatrixRef Runtime::zeros(std::int64_t rows, std::int64_t cols,
 MatrixRef Runtime::random(std::int64_t rows, std::int64_t cols,
                           ElementType type) {
   MatrixRef m = allocate(rows, cols, type);
-  // Uniform in [-a, a] with a = sqrt(3 / cols): each entry has variance
-  // 1 / cols, so multiplying by such a matrix keeps values about the same size
-  // (the usual neural-network initialization). Without this, long chains
-  // shrink values into denormal floats, which CPUs handle very slowly and
-  // which distorted the timings.
-  std::uniform_real_distribution<double> value(-1.0, 1.0);
-  double bound = std::sqrt(3.0 / static_cast<double>(cols));
-  for (std::int64_t i = 0; i < rows; ++i)
-    for (std::int64_t j = 0; j < cols; ++j)
-      m->set(i, j, value(rng_) * bound);
+  // RandomSource (runtime_common.h) is shared with runtime_cuda.cu, so both
+  // builds draw the same values.
+  if (type == ElementType::F32)
+    rng_.fill(m->f32_.data(), rows, cols);
+  else
+    rng_.fill(m->f64_.data(), rows, cols);
   return m;
 }
 

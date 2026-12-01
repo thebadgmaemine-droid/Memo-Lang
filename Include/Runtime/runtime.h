@@ -3,9 +3,9 @@
 
 #include <cstdint>
 #include <memory>
-#include <random>
 #include <string>
 #include <vector>
+#include "Runtime/runtime_common.h"
 #include "Support/Compiler.h"
 
 // The matrix runtime: allocates, computes and frees matrices, and measures
@@ -108,7 +108,7 @@ private:
   void release(Matrix *m) noexcept;
 
   MemoryStats stats_;
-  std::mt19937 rng_;
+  RandomSource rng_; // runtime_common.h; shared by both builds.
 #if defined(MEMOLANG_RUNTIME_CUDA) && MEMOLANG_RUNTIME_CUDA
   struct CudaState; // Stream + cuBLAS handle; defined in runtime_cuda.cu.
   std::unique_ptr<CudaState> cuda_;
