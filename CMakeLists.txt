@@ -348,6 +348,11 @@ if(MEMOLANG_BUILD_TESTS)
   # ...and the deliberately broken one must be rejected.
   add_test(NAME examples/errors COMMAND MemoLang ${CMAKE_SOURCE_DIR}/examples/errors.memo)
   set_tests_properties(examples/errors PROPERTIES WILL_FAIL TRUE)
+
+  # Tests of the CUDA runtime itself; they need nvcc, so CUDA builds only.
+  if(MEMOLANG_RUNTIME STREQUAL "cuda")
+    add_subdirectory(Include/Runtime/TESTCUDA)
+  endif()
 endif()
 
 set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
