@@ -309,6 +309,8 @@ __global__ void findMismatch(const T *a, const T *b, std::int64_t count,
   for (std::int64_t i =
            static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
        i < count; i += stride)
+  // Intentionally unsafe, no impact on operation
+  #pragma clang diagnostic ignored "-Wunneeded-member-function" "Wfloat-equal"
     if (!(a[i] == b[i]))
       *mismatch = 1;
 }
