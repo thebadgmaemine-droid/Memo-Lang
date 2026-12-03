@@ -264,6 +264,21 @@ struct ScaleBy {
   }
 };
 
+// out[i] = in[i] + bias[i % cols]: a 1 x cols row vector added to every row
+// of a row-major matrix. The sum is done in double and rounded to T, as
+// runtime.cpp's addBias does; for f32 that equals the float sum anyway.
+template <typename T>
+__global__ void addRowBias(const T *in, const T *bias, T *out,
+                           std::int64_t count, std::int64_t cols) {
+  const std::int64_t stride =
+      static_cast<std::int64_t>(blockDim.x) * gridDim.x;
+  for (std::int64_t i =
+           static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < count; i += stride)
+    out[i] = static_cast<T>(static_cast<double>(in[i]) +
+                            static_cast<double>(bias[i % cols]));
+}
+
 // out = alpha * a + beta * b, element-wise, for rows x cols row-major
 // buffers. Element-wise, so the layout doesn't matter: cuBLAS sees each
 // buffer as column-major cols x rows, every leading dimension cols.
@@ -641,6 +656,36 @@ MatrixRef Runtime::scale(const Matrix &m, double factor) {
         static_cast<const double *>(m.device_),
         static_cast<double *>(out->device_), count, ScaleBy{factor});
   checkLaunch("mapElements(scale)");
+  CUDA_CHECK(cudaStreamSynchronize(cuda_->stream));
+  stats_.otherMathMs += millisecondsSince(start);
+  return out;
+}
+
+// out[i][j] = m[i][j] + bias[0][j]; same checks and message as runtime.cpp.
+MatrixRef Runtime::addBias(const Matrix &m, const Matrix &bias) {
+  if (bias.rows() != 1 || bias.cols() != m.cols())
+    throw RuntimeError{"bias shape doesn't match for addBias: " + shape(m) +
+                       " and " + shape(bias) + " (want 1x" +
+                       std::to_string(m.cols()) + ")"};
+  if (bias.type() != m.type())
+    throw RuntimeError{"bias element type doesn't match the matrix's for "
+                       "addBias"};
+  MatrixRef out = allocate(m.rows(), m.cols(), m.type());
+  auto start = Clock::now();
+  const std::int64_t count = m.rows() * m.cols();
+  if (count > 0) { // cols may be 0; skip the launch (and i % 0).
+    if (m.type() == ElementType::F32)
+      addRowBias<<<blocksFor(count), kThreadsPerBlock, 0, cuda_->stream>>>(
+          static_cast<const float *>(m.device_),
+          static_cast<const float *>(bias.device_),
+          static_cast<float *>(out->device_), count, m.cols());
+    else
+      addRowBias<<<blocksFor(count), kThreadsPerBlock, 0, cuda_->stream>>>(
+          static_cast<const double *>(m.device_),
+          static_cast<const double *>(bias.device_),
+          static_cast<double *>(out->device_), count, m.cols());
+    checkLaunch("addRowBias");
+  }
   CUDA_CHECK(cudaStreamSynchronize(cuda_->stream));
   stats_.otherMathMs += millisecondsSince(start);
   return out;

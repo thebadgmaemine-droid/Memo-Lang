@@ -94,6 +94,9 @@ public:
   MatrixRef matmul(const Matrix &a, const Matrix &b);
   MatrixRef add(const Matrix &a, const Matrix &b, bool subtract);
   MatrixRef scale(const Matrix &m, double factor);
+  // out[i][j] = m[i][j] + bias[0][j]: bias is a 1 x m.cols() row vector of
+  // the same element type, added to every row of m.
+  MatrixRef addBias(const Matrix &m, const Matrix &bias);
 
   [[nodiscard]] double sum(const Matrix &m) const;
   // `==` on matrices: the same element type, shape and values. Elements
