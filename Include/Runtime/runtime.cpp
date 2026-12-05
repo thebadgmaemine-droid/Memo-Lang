@@ -172,6 +172,23 @@ MatrixRef Runtime::scale(const Matrix &m, double factor) {
   return out;
 }
 
+MatrixRef Runtime::addBias(const Matrix &m, const Matrix &bias) {
+  if (bias.rows() != 1 || bias.cols() != m.cols())
+    throw RuntimeError{"bias shape doesn't match for addBias: " + shape(m) +
+                       " and " + shape(bias) + " (want 1x" +
+                       std::to_string(m.cols()) + ")"};
+  if (bias.type() != m.type())
+    throw RuntimeError{"bias element type doesn't match the matrix's for "
+                       "addBias"};
+  MatrixRef out = allocate(m.rows(), m.cols(), m.type());
+  auto start = Clock::now();
+  for (std::int64_t i = 0; i < m.rows(); ++i)
+    for (std::int64_t j = 0; j < m.cols(); ++j)
+      out->set(i, j, m.at(i, j) + bias.at(0, j));
+  stats_.otherMathMs += millisecondsSince(start);
+  return out;
+}
+
 bool Runtime::matequal(const Matrix &a, const Matrix &b) const {
   if (a.type() != b.type() || a.rows() != b.rows() || a.cols() != b.cols())
     return false;

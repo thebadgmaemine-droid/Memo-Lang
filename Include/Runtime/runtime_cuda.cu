@@ -21,11 +21,11 @@
 // CUDA is set up on the first allocation, not in the constructor, so programs
 // without matrices still run on a machine with no GPU.
 //
-// Status (2026-12-01): allocate, release, the pool, zeros, random, identity,
-// copy, add, scale, matmul and element access are implemented. sum and
-// matequal still throw "not implemented yet".
+// Status (2026-12-02): every Runtime operation is implemented. Not yet run on
+// a GPU (docs/gpu-runtime.md 7 lists the checks).
 //
-// History: stub 2026-11-29; allocation and pool 2026-12-01.
+// History: stub 2026-11-29; allocation and pool 2026-12-01; the operations
+// 2026-12-01 to 12-02 (sum and matequal last).
 // ---------------------------------------------------------------------------
 #include "Runtime/runtime.h"
 
@@ -38,7 +38,9 @@
 #include <string>
 #include <vector>
 
+#include <cub/device/device_reduce.cuh>
 #include <cublas_v2.h>
+#include <cuda/iterator>
 #include <cuda_runtime.h>
 
 namespace MemoLang::runtime {
@@ -90,11 +92,6 @@ std::size_t elementSize(ElementType type) {
 std::string describe(std::int64_t rows, std::int64_t cols, ElementType type) {
   return std::to_string(rows) + "x" + std::to_string(cols) +
          (type == ElementType::F32 ? " f32" : " f64");
-}
-
-[[noreturn]] void notImplemented(const char *operation) {
-  throw RuntimeError{std::string("CUDA runtime: ") + operation +
-                     " is not implemented yet"};
 }
 
 using Clock = std::chrono::steady_clock;
@@ -267,6 +264,21 @@ struct ScaleBy {
   }
 };
 
+// out[i] = in[i] + bias[i % cols]: a 1 x cols row vector added to every row
+// of a row-major matrix. The sum is done in double and rounded to T, as
+// runtime.cpp's addBias does; for f32 that equals the float sum anyway.
+template <typename T>
+__global__ void addRowBias(const T *in, const T *bias, T *out,
+                           std::int64_t count, std::int64_t cols) {
+  const std::int64_t stride =
+      static_cast<std::int64_t>(blockDim.x) * gridDim.x;
+  for (std::int64_t i =
+           static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < count; i += stride)
+    out[i] = static_cast<T>(static_cast<double>(in[i]) +
+                            static_cast<double>(bias[i % cols]));
+}
+
 // out = alpha * a + beta * b, element-wise, for rows x cols row-major
 // buffers. Element-wise, so the layout doesn't matter: cuBLAS sees each
 // buffer as column-major cols x rows, every leading dimension cols.
@@ -292,6 +304,32 @@ void geam(cublasHandle_t blas, ElementType type, double alpha, const void *a,
   }
 }
 
+// f32 -> double while CUB reads the input, so sum() adds in double, as
+// runtime.cpp does (it sums at(i, j), which returns double).
+struct ToDouble {
+  __host__ __device__ double operator()(float x) const {
+    return static_cast<double>(x);
+  }
+};
+
+// Sets *mismatch to 1 if any a[i] != b[i]. `!(x == y)` as in runtime.cpp, so
+// NaN equals nothing (not even itself). Comparing as T is the same as the
+// CPU's comparison in double: widening is exact and keeps NaN. Every writer
+// stores the same value, so racing plain stores are fine; no atomics.
+template <typename T>
+__global__ void findMismatch(const T *a, const T *b, std::int64_t count,
+                             int *mismatch) {
+  const std::int64_t stride =
+      static_cast<std::int64_t>(blockDim.x) * gridDim.x;
+  for (std::int64_t i =
+           static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < count; i += stride)
+  // Intentionally unsafe, no impact on operation
+  #pragma clang diagnostic ignored "-Wunneeded-member-function" "Wfloat-equal"
+    if (!(a[i] == b[i]))
+      *mismatch = 1;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -302,6 +340,10 @@ struct Runtime::CudaState {
   cudaStream_t stream = nullptr;
   cublasHandle_t blas = nullptr;
   cudaMemPool_t pool = nullptr;
+  // Neither is a MemoLang matrix, so neither is counted in MemoryStats.
+  void *scratch = nullptr; // CUB temporary storage, from the pool.
+  std::size_t scratchBytes = 0;
+  void *result = nullptr; // 16 device bytes: sum()'s double, matequal()'s flag.
 
   CudaState() {
     try {
@@ -314,6 +356,23 @@ struct Runtime::CudaState {
   ~CudaState() { destroy(); }
   CudaState(const CudaState &) = delete;
   CudaState &operator=(const CudaState &) = delete;
+
+  // Makes scratch at least `bytes` long. It only grows, so after the first
+  // few sums it is never reallocated. Never zero bytes: CUB reads a null
+  // scratch pointer as "only tell me the size" and would compute nothing.
+  void growScratch(std::size_t bytes) {
+    if (bytes == 0)
+      bytes = 1;
+    if (bytes <= scratchBytes)
+      return;
+    if (scratch) {
+      CUDA_CHECK(cudaFreeAsync(scratch, stream));
+      scratch = nullptr;
+      scratchBytes = 0;
+    }
+    CUDA_CHECK(cudaMallocFromPoolAsync(&scratch, bytes, pool, stream));
+    scratchBytes = bytes;
+  }
 
 private:
   void init() {
@@ -347,12 +406,25 @@ private:
     std::uint64_t keepEverything = std::numeric_limits<std::uint64_t>::max();
     CUDA_CHECK(cudaMemPoolSetAttribute(
         pool, cudaMemPoolAttrReleaseThreshold, &keepEverything));
+
+    // Allocated once, outside the pool: it lives as long as the Runtime.
+    CUDA_CHECK(cudaMalloc(&result, 16));
   }
 
   void destroy() noexcept {
+    // Scratch came from the pool: return it before the pool is destroyed.
+    if (scratch) {
+      CUDA_CHECK_WARN(cudaFreeAsync(scratch, stream));
+      scratch = nullptr;
+      scratchBytes = 0;
+    }
     // Let queued frees finish before the pool and the stream go away.
     if (stream)
       CUDA_CHECK_WARN(cudaStreamSynchronize(stream));
+    if (result) {
+      CUDA_CHECK_WARN(cudaFree(result));
+      result = nullptr;
+    }
     if (blas) {
       cublasDestroy(blas);
       blas = nullptr;
@@ -589,12 +661,92 @@ MatrixRef Runtime::scale(const Matrix &m, double factor) {
   return out;
 }
 
-double Runtime::sum(const Matrix &) const { 
-  
- }
+// out[i][j] = m[i][j] + bias[0][j]; same checks and message as runtime.cpp.
+MatrixRef Runtime::addBias(const Matrix &m, const Matrix &bias) {
+  if (bias.rows() != 1 || bias.cols() != m.cols())
+    throw RuntimeError{"bias shape doesn't match for addBias: " + shape(m) +
+                       " and " + shape(bias) + " (want 1x" +
+                       std::to_string(m.cols()) + ")"};
+  if (bias.type() != m.type())
+    throw RuntimeError{"bias element type doesn't match the matrix's for "
+                       "addBias"};
+  MatrixRef out = allocate(m.rows(), m.cols(), m.type());
+  auto start = Clock::now();
+  const std::int64_t count = m.rows() * m.cols();
+  if (count > 0) { // cols may be 0; skip the launch (and i % 0).
+    if (m.type() == ElementType::F32)
+      addRowBias<<<blocksFor(count), kThreadsPerBlock, 0, cuda_->stream>>>(
+          static_cast<const float *>(m.device_),
+          static_cast<const float *>(bias.device_),
+          static_cast<float *>(out->device_), count, m.cols());
+    else
+      addRowBias<<<blocksFor(count), kThreadsPerBlock, 0, cuda_->stream>>>(
+          static_cast<const double *>(m.device_),
+          static_cast<const double *>(bias.device_),
+          static_cast<double *>(out->device_), count, m.cols());
+    checkLaunch("addRowBias");
+  }
+  CUDA_CHECK(cudaStreamSynchronize(cuda_->stream));
+  stats_.otherMathMs += millisecondsSince(start);
+  return out;
+}
 
-bool Runtime::matequal(const Matrix &, const Matrix &) const {
-  notImplemented("matequal");
+// A CUB tree reduction in double. The order of the additions differs from the
+// CPU's row-by-row loop, so the last digits can differ between builds
+// (docs/gpu-runtime.md 7), but the result is the same on every run on one
+// GPU, so destructive and baseline runs still agree. No time is counted, as
+// in runtime.cpp.
+double Runtime::sum(const Matrix &m) const {
+  CudaState &state = *cuda_; // Exists: m was allocated.
+  const std::int64_t count = m.rows() * m.cols();
+  auto *total = static_cast<double *>(state.result);
+  // CUB's two-call pattern: a null scratch pointer asks for the size, the
+  // second call does the work. Both are queued on the stream.
+  auto reduce = [&](auto input) {
+    std::size_t bytes = 0;
+    CUDA_CHECK(cub::DeviceReduce::Sum(nullptr, bytes, input, total, count,
+                                      state.stream));
+    state.growScratch(bytes);
+    bytes = state.scratchBytes;
+    CUDA_CHECK(cub::DeviceReduce::Sum(state.scratch, bytes, input, total,
+                                      count, state.stream));
+  };
+  if (m.type() == ElementType::F32)
+    reduce(::cuda::make_transform_iterator(
+        static_cast<const float *>(m.device_), ToDouble{}));
+  else
+    reduce(static_cast<const double *>(m.device_));
+  double host = 0;
+  CUDA_CHECK(cudaMemcpyAsync(&host, total, sizeof host, cudaMemcpyDeviceToHost,
+                             state.stream));
+  CUDA_CHECK(cudaStreamSynchronize(state.stream));
+  return host;
+}
+
+// Same rules as runtime.cpp: a different element type or shape is unequal,
+// not an error, and is decided without touching the GPU. No shortcut for
+// a == b being the same matrix: a NaN in it makes `m == m` false.
+bool Runtime::matequal(const Matrix &a, const Matrix &b) const {
+  if (a.type() != b.type() || a.rows() != b.rows() || a.cols() != b.cols())
+    return false;
+  CudaState &state = *cuda_;
+  const std::int64_t count = a.rows() * a.cols();
+  auto *mismatch = static_cast<int *>(state.result);
+  CUDA_CHECK(cudaMemsetAsync(mismatch, 0, sizeof(int), state.stream));
+  if (a.type() == ElementType::F32)
+    findMismatch<<<blocksFor(count), kThreadsPerBlock, 0, state.stream>>>(
+        static_cast<const float *>(a.device_),
+        static_cast<const float *>(b.device_), count, mismatch);
+  else
+    findMismatch<<<blocksFor(count), kThreadsPerBlock, 0, state.stream>>>(
+        static_cast<const double *>(a.device_),
+        static_cast<const double *>(b.device_), count, mismatch);
+  checkLaunch("findMismatch");
+  int host = 0;
+  CUDA_CHECK(cudaMemcpyAsync(&host, mismatch, sizeof host,
+                             cudaMemcpyDeviceToHost, state.stream));
+  CUDA_CHECK(cudaStreamSynchronize(state.stream));
+  return host == 0;
 }
 
 } // namespace MemoLang::runtime

@@ -79,3 +79,4 @@ Desktop.ini
 # Per-person CMake presets (machine-specific paths such as LLVM_DIR)
 CMakeUserPresets.json
 .gitignore
+docs/cuda-runtime-explained.gitignore

@@ -119,6 +119,62 @@ if(MEMOLANG_RUNTIME STREQUAL "cuda")
   set(CMAKE_CUDA_RUNTIME_LIBRARY Shared)
   enable_language(CUDA)
   find_package(CUDAToolkit 12.0 REQUIRED)
+
+  # CUB (sum) and <cuda/iterator> (cuda::make_transform_iterator) come from
+  # CCCL, which the toolkit ships in include/cccl. Check for them now, so a
+  # partial toolkit fails here with a clear message instead of halfway through
+  # the build (2026-12-02). The toolkit CMake found is searched first, then
+  # /usr/local/cuda; override with -DMEMOLANG_CCCL_INCLUDE_DIR=<.../include/cccl>.
+  find_path(MEMOLANG_CCCL_INCLUDE_DIR
+      NAMES cub/device/device_reduce.cuh
+      HINTS ${CUDAToolkit_INCLUDE_DIRS}
+      PATHS /usr/local/cuda/include
+      PATH_SUFFIXES cccl
+      NO_DEFAULT_PATH)
+  # find_path doesn't search when the variable is already set (-D or the
+  # cache), so test for the header itself.
+  if(NOT EXISTS "${MEMOLANG_CCCL_INCLUDE_DIR}/cub/device/device_reduce.cuh")
+    message(FATAL_ERROR
+        "CUB not found (cub/device/device_reduce.cuh) in "
+        "MEMOLANG_CCCL_INCLUDE_DIR='${MEMOLANG_CCCL_INCLUDE_DIR}', the CUDA "
+        "toolkit at ${CUDAToolkit_INCLUDE_DIRS}, or /usr/local/cuda/include/cccl. "
+        "Install the toolkit's CCCL headers, or pass "
+        "-DMEMOLANG_CCCL_INCLUDE_DIR=<path to include/cccl>.")
+  endif()
+  if(NOT EXISTS "${MEMOLANG_CCCL_INCLUDE_DIR}/cuda/iterator")
+    message(FATAL_ERROR
+        "${MEMOLANG_CCCL_INCLUDE_DIR} has CUB but not <cuda/iterator>; "
+        "runtime_cuda.cu needs CCCL 3.0 or newer.")
+  endif()
+  # CUB_VERSION is major * 100000 + minor * 100 + patch (300500 = 3.5.0).
+  file(STRINGS "${MEMOLANG_CCCL_INCLUDE_DIR}/cub/version.cuh" cub_version_line
+       REGEX "^#define CUB_VERSION [0-9]+")
+  string(REGEX MATCH "[0-9]+" MEMOLANG_CUB_VERSION "${cub_version_line}")
+  if(NOT MEMOLANG_CUB_VERSION OR MEMOLANG_CUB_VERSION LESS 300000)
+    message(FATAL_ERROR
+        "CUB ${MEMOLANG_CUB_VERSION} in ${MEMOLANG_CCCL_INCLUDE_DIR} is too old; "
+        "runtime_cuda.cu needs 3.0 or newer (CUDA 13).")
+  endif()
+  # nvcc compiles against its own toolkit's CCCL. If the check only passed
+  # through the /usr/local/cuda fallback, the build may use other headers.
+  set(cccl_from_toolkit FALSE)
+  foreach(dir ${CUDAToolkit_INCLUDE_DIRS})
+    if(MEMOLANG_CCCL_INCLUDE_DIR STREQUAL dir OR
+       MEMOLANG_CCCL_INCLUDE_DIR STREQUAL "${dir}/cccl")
+      set(cccl_from_toolkit TRUE)
+    endif()
+  endforeach()
+  if(NOT cccl_from_toolkit)
+    message(WARNING
+        "CUB found at ${MEMOLANG_CCCL_INCLUDE_DIR}, outside the CUDA toolkit "
+        "CMake is using (${CUDAToolkit_INCLUDE_DIRS}). nvcc will compile "
+        "against its own toolkit's headers; point CUDAToolkit_ROOT at the "
+        "toolkit that has CCCL.")
+  endif()
+  math(EXPR cub_major "${MEMOLANG_CUB_VERSION} / 100000")
+  math(EXPR cub_minor "${MEMOLANG_CUB_VERSION} / 100 % 1000")
+  message(STATUS "Found CUB ${cub_major}.${cub_minor}: ${MEMOLANG_CCCL_INCLUDE_DIR}")
+
   set(CMAKE_CUDA_STANDARD 20)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
