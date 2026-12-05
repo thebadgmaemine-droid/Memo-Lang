@@ -589,7 +589,9 @@ MatrixRef Runtime::scale(const Matrix &m, double factor) {
   return out;
 }
 
-double Runtime::sum(const Matrix &) const { notImplemented("sum"); }
+double Runtime::sum(const Matrix &) const { 
+  
+ }
 
 bool Runtime::matequal(const Matrix &, const Matrix &) const {
   notImplemented("matequal");
