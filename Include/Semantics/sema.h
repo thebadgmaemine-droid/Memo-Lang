@@ -7,7 +7,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
 #include "AST/AST.h"
 #include "Semantics/Scope.h"
 #include "Typecontext.h"
@@ -34,7 +33,7 @@ class DiagnosticEngine;
 class TypeContext;
 class Type;
 
-namespace sema {
+namespace Sema {
 
 struct Symbol {
   enum class Kind { Variable, Parameter, Function, Builtin };
