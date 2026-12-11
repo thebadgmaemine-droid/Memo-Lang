@@ -1,0 +1,42 @@
+# The print() built-in: one value and a newline, formatted as an f-string's
+# `{x}` is. print() reads a value; it never consumes a matrix.
+# main() returns how many lines it printed.
+# expect-result: 9
+# expect-print: hello, world
+# expect-print: 6
+# expect-print: -42
+# expect-print: 18446744073709551615
+# expect-print: 2.5
+# expect-print: true
+# expect-print: sum of 2x2 zeros = 0.00
+# expect-print: i = 0
+# expect-print: i = 1
+
+extern def zeros_matrix(int rows, int cols) -> matrix<float>;
+extern def matrix_sum(matrix<float> m) -> float;
+
+def main() -> int {
+    int lines = 0;
+    print("hello, world");
+    lines++;
+    int n = 3;
+    print(n * 2);
+    lines++;
+    print(-42);
+    lines++;
+    u64 big = 18446744073709551615;
+    print(big);
+    lines++;
+    print(2.5);
+    lines++;
+    print(1 < 2);
+    lines++;
+    matrix<float> m = zeros_matrix(2, 2);
+    print(f"sum of 2x2 zeros = {matrix_sum(copy(m)):.2f}");
+    lines++;
+    for i in range(2) {
+        print(f"i = {i}");
+        lines++;
+    }
+    return lines;
+}

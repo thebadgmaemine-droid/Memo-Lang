@@ -428,6 +428,10 @@ llvm::FunctionCallee CodegenModule::runtime(RuntimeFn fn) {
     name = "memolang_rt_print_matrix";
     signature = type(voidTy, {ptr});
     break;
+  case RuntimeFn::PrintLine:
+    name = "memolang_rt_print_line";
+    signature = type(voidTy, {ptr});
+    break;
   case RuntimeFn::PrintNothing:
     name = "memolang_rt_print_nothing";
     signature = type(voidTy, {});

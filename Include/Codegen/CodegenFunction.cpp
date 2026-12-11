@@ -476,6 +476,10 @@ bool CodegenFunction::touchesStrings(const Expr &expr) const {
         const sema::Symbol &symbol = cgm_.getSema().symbol(*id);
         if (symbol.function && !symbol.function->isExtern())
           return true;
+        // print(x) turns a number or bool into a temporary string.
+        if (symbol.kind == sema::Symbol::Kind::Builtin &&
+            symbol.name == "print")
+          return true;
       }
     for (const auto &arg : call.args())
       if (touchesStrings(*arg))
@@ -1385,6 +1389,12 @@ llvm::Value *CodegenFunction::emitCall(const CallExpr &call) {
   }
   const sema::Symbol &symbol = cgm_.getSema().symbol(*id);
 
+  if (symbol.kind == sema::Symbol::Kind::Builtin && symbol.name == "print") {
+    // The same text as an f-string's `{x}` (see emitToString).
+    llvm::Value *text = emitToString(*call.args()[0], "");
+    builder_.CreateCall(cgm_.runtime(RuntimeFn::PrintLine), {text});
+    return nullptr; // print() returns nothing.
+  }
   if (symbol.kind == sema::Symbol::Kind::Builtin) { // copy(x)
     const Expr &arg = *call.args()[0];
     llvm::Value *value = emitExpr(arg);

@@ -1,0 +1,25 @@
+# The print() built-in: what it accepts. Valid uses first, then one error per
+# mistake.
+extern def zeros_matrix(int rows, int cols) -> matrix<float>;
+
+def good(int i, u64 u, f32 g, float f, bool b, str s) {
+    print(i);
+    print(u);
+    print(g);
+    print(f);
+    print(b);
+    print(s);
+    print(f"{i} and {f:.2f}");
+    matrix<float> m = zeros_matrix(2, 2);
+    print(1);
+    matrix<float> n = m @ m;      # print() never consumed m
+}
+
+def bad(int* p) {
+    matrix<float> m = zeros_matrix(2, 2);
+    print(m);                     # expect-error: 11: print() takes a str, integer, float or bool, not 'matrix<float>'
+    print(p);                     # expect-error: 11: print() takes a str, integer, float or bool, not 'int*'
+    print();                      # expect-error: 5: print() takes exactly one argument
+    print(1, 2);                  # expect-error: 5: print() takes exactly one argument
+    int x = print(1);             # expect-error: 13: this expression has no value
+}

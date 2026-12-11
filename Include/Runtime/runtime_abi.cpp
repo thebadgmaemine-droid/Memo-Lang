@@ -391,6 +391,11 @@ void memolang_rt_print_matrix(MemoMatrix *value) {
 
 void memolang_rt_print_nothing(void) { result("nothing"); }
 
+void memolang_rt_print_line(const char *text) {
+  std::fputs(text ? text : "", stdout);
+  std::fputc('\n', stdout);
+}
+
 } // extern "C"
 
 namespace MemoLang::runtime_abi {

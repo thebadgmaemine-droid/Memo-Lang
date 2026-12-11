@@ -414,6 +414,14 @@ SemanticAnalyzer::SemanticAnalyzer(TypeContext &types, DiagnosticEngine &diags)
   copy.isFunction = true;
   SymbolId copyId = addSymbol(copy);
   global_.declare("copy", copyId);
+  // print(x): writes x and a newline to standard output. x is a str (an
+  // f-string too), an integer, a float or a bool, formatted as in f-strings.
+  Symbol print;
+  print.name = "print";
+  print.kind = Symbol::Kind::Builtin;
+  print.isFunction = true;
+  SymbolId printId = addSymbol(print);
+  global_.declare("print", printId);
   // range(n) / range(a, b) / range(a, b, step): only in `for` and `in`.
   Symbol range;
   range.name = "range";
@@ -1931,6 +1939,23 @@ const Type *SemanticAnalyzer::inferCall(const CallExpr &call) {
       return types_.errorType();
     }
     return inferRange(call, argTypes);
+  }
+  if (symbol.kind == Symbol::Kind::Builtin && symbol.name == "print") {
+    if (argTypes.size() != 1 || !call.paramNames().empty()) {
+      error(call, "print() takes exactly one argument");
+      return types_.voidType();
+    }
+    const Type *type = argTypes[0];
+    if (!type->isError() && type->kind() != Type::Kind::Int &&
+        type->kind() != Type::Kind::Float &&
+        type->kind() != Type::Kind::Bool && type->kind() != Type::Kind::Str)
+      error(*call.args()[0],
+            "print() takes a str, integer, float or bool, not " +
+                typeName(type) +
+                (type->kind() == Type::Kind::Matrix
+                     ? "; print matrix_sum(copy(m)) or a value from it"
+                     : ""));
+    return types_.voidType();
   }
   if (symbol.kind == Symbol::Kind::Builtin) { // copy(x)
     if (argTypes.size() != 1 || !call.paramNames().empty()) {

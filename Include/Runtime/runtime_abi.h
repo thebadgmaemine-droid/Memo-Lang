@@ -110,6 +110,10 @@ void memolang_rt_print_str(const char *value);
 void memolang_rt_print_matrix(MemoMatrix *value);
 void memolang_rt_print_nothing(void);
 
+// The print() built-in: `text` and a newline to stdout. Compiled code
+// formats numbers and bools with the *_to_str functions first.
+void memolang_rt_print_line(const char *text);
+
 } // extern "C"
 
 namespace MemoLang::runtime_abi {

@@ -370,7 +370,9 @@ void Destructive::evaluate(const Expr &expr, Flow &flow) {
       }
     for (const auto &arg : call.args()) {
       evaluate(*arg, flow);
-      if (!isCopy) // copy(m) reads m; every other call takes ownership.
+      // Built-ins (copy, print) read their argument; every other call takes
+      // ownership.
+      if (!isCopy)
         consume(*arg, call, flow);
     }
     // The callee may throw once it has its arguments.

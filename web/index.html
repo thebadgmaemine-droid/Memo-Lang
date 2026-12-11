@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MemoLang Playground</title>
+<style>
+  :root {
+    --bg: #f6f6f4;
+    --panel: #ffffff;
+    --border: #e3e3df;
+    --text: #1c1c1a;
+    --muted: #8a8a84;
+    --gutter: #b4b4ad;
+    --accent: #2f6fed;
+    --accent-text: #ffffff;
+    --ok: #1f8a4c;
+    --err: #d23c3c;
+    --warn: #b7791f;
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06);
+    --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121212;
+      --panel: #1a1a1a;
+      --border: #2a2a2a;
+      --text: #e6e6e3;
+      --muted: #7d7d78;
+      --gutter: #4a4a46;
+      --accent: #5b8cff;
+      --ok: #4cc27f;
+      --err: #ff6b6b;
+      --warn: #e5b35a;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans);
+    display: flex; flex-direction: column; align-items: center;
+    padding: 32px 16px;
+  }
+  .wrap { width: 100%; max-width: 880px; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .brand { font-weight: 650; letter-spacing: -.01em; font-size: 16px; }
+  .brand span { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+  .spacer { flex: 1; }
+
+  .modes { display: flex; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+  .modes button {
+    border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px;
+    padding: 4px 10px; border-radius: 6px; cursor: pointer; transition: background .1s, color .1s;
+  }
+  .modes button:hover { color: var(--text); }
+  .modes button[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
+  .modes button:disabled { opacity: .4; cursor: not-allowed; }
+  #devices button[data-runtime="gpu"][aria-pressed="true"] { color: var(--ok); }
+
+  .run {
+    border: 0; background: var(--accent); color: var(--accent-text); font: inherit; font-weight: 600;
+    padding: 6px 14px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px;
+    transition: transform .06s, filter .1s;
+  }
+  .run:hover { filter: brightness(1.08); }
+  .run:active { transform: scale(.97); }
+  .run:disabled { opacity: .6; cursor: default; }
+  .run kbd { font: 11px var(--mono); opacity: .75; }
+
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; }
+
+  .editor { display: flex; flex: 1 1 60%; min-height: 260px; position: relative; }
+  .gutter {
+    padding: 14px 10px 14px 14px; text-align: right; color: var(--gutter); user-select: none;
+    font: 13px/1.6 var(--mono); white-space: pre; overflow: hidden; min-width: 44px;
+  }
+  textarea {
+    flex: 1; border: 0; outline: 0; resize: none; background: transparent; color: var(--text);
+    font: 13px/1.6 var(--mono); padding: 14px 14px 14px 4px; tab-size: 4; white-space: pre;
+    overflow: auto; caret-color: var(--accent);
+  }
+
+  .output { flex: 0 1 40%; min-height: 120px; display: flex; flex-direction: column; }
+  .output-head {
+    display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border);
+    font-size: 12px; color: var(--muted);
+  }
+  .pill { font: 11px var(--mono); padding: 1px 8px; border-radius: 99px; border: 1px solid var(--border); }
+  .pill.ok { color: var(--ok); border-color: currentColor; }
+  .pill.err { color: var(--err); border-color: currentColor; }
+  .output pre {
+    margin: 0; padding: 12px 14px; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; word-break: break-word;
+    overflow: auto; flex: 1;
+  }
+  .output pre:empty::before { content: "Output appears here."; color: var(--muted); }
+  .l-err { color: var(--err); }
+  .l-warn { color: var(--warn); }
+  .l-ok { color: var(--ok); }
+  .l-dim { color: var(--muted); }
+  .busy .output pre { opacity: .5; transition: opacity .15s .1s; }
+
+  dialog {
+    border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text);
+    box-shadow: var(--shadow); padding: 20px; width: min(340px, calc(100% - 32px));
+  }
+  dialog::backdrop { background: rgba(0,0,0,.35); backdrop-filter: blur(2px); }
+  dialog h2 { margin: 0 0 4px; font-size: 15px; }
+  dialog p { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+  dialog input {
+    width: 100%; font: 14px var(--mono); padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text); outline: 0;
+  }
+  dialog input:focus { border-color: var(--accent); }
+  dialog .row { display: flex; justify-content: flex-end; margin-top: 14px; }
+  dialog .bad { color: var(--err); }
+
+  footer { color: var(--muted); font-size: 12px; text-align: center; }
+  footer kbd { font: 11px var(--mono); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+
+  @media (max-width: 600px) {
+    body { padding: 16px; }
+    .run kbd { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <header>
+    <div class="brand">MemoLang<span id="version"></span></div>
+    <div class="spacer"></div>
+    <div class="modes" id="devices" role="group" aria-label="Device">
+      <button data-runtime="cpu" aria-pressed="true" title="Matrix operations on the CPU">CPU</button>
+      <button data-runtime="gpu" aria-pressed="false" title="Matrix operations on the GPU (CUDA)">GPU</button>
+    </div>
+    <div class="modes" id="modes" role="group" aria-label="Mode">
+      <button data-mode="run" aria-pressed="true" title="Run main() with destructive reads">Run</button>
+      <button data-mode="compare" aria-pressed="false" title="Run with and without destructive reads">Compare</button>
+      <button data-mode="check" aria-pressed="false" title="Syntax, types and consumption only">Check</button>
+      <button data-mode="ast" aria-pressed="false" title="Print the syntax tree">AST</button>
+      <button data-mode="llvm" aria-pressed="false" title="Print LLVM IR">IR</button>
+    </div>
+    <button class="run" id="run">Run <kbd>⌘↵</kbd></button>
+  </header>
+
+  <div class="card editor">
+    <div class="gutter" id="gutter" aria-hidden="true">1</div>
+    <textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="MemoLang source"></textarea>
+  </div>
+
+  <div class="card output">
+    <div class="output-head">
+      <span>Output</span>
+      <span class="spacer"></span>
+      <span id="time"></span>
+      <span class="pill" id="status" hidden></span>
+    </div>
+    <pre id="out"></pre>
+  </div>
+
+  <dialog id="lock">
+    <form method="dialog" id="lock-form">
+      <h2>Password</h2>
+      <p id="lock-msg">This playground runs code on its owner's machine, so it needs a password.</p>
+      <input id="lock-input" type="password" autocomplete="current-password" required aria-label="Password">
+      <div class="row"><button class="run" type="submit">Unlock</button></div>
+    </form>
+  </dialog>
+
+  <footer><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to run · <kbd>Tab</kbd> indents · your code is kept in this browser</footer>
+</div>
+
+<script>
+const SAMPLE = `# A small network: each layer multiplies by a fresh weight matrix.
+# Destructive reads free every matrix as soon as '@' has used it.
+
+extern def random_matrix(int rows, int cols) -> matrix<f32>;
+extern def matrix_sum(matrix<f32> m) -> f32;
+
+def network(int n, int layers) -> f32 {
+    matrix<f32> x = random_matrix(n, n);
+    int i = 0;
+    while i < layers {
+        matrix<f32> w = random_matrix(n, n);
+        x = x @ w;
+        i++;
+        print(f"layer {i} done");
+    }
+    return matrix_sum(x);
+}
+
+def main() -> f32 {
+    return network(128, 8);
+}
+`;
+
+const $ = (id) => document.getElementById(id);
+const src = $("src"), gutter = $("gutter"), out = $("out"), runBtn = $("run");
+const STORE = "memolang-playground-src";
+let mode = "run";
+
+try { src.value = localStorage.getItem(STORE) ?? SAMPLE; } catch { src.value = SAMPLE; }
+if (!/Mac|iPhone|iPad/.test(navigator.platform)) runBtn.querySelector("kbd").textContent = "Ctrl↵";
+
+function updateGutter() {
+  const n = src.value.split("\n").length;
+  let s = "";
+  for (let i = 1; i <= n; i++) s += i + "\n";
+  gutter.textContent = s;
+  gutter.scrollTop = src.scrollTop;
+}
+src.addEventListener("input", () => {
+  updateGutter();
+  try { localStorage.setItem(STORE, src.value); } catch {}
+});
+src.addEventListener("scroll", () => { gutter.scrollTop = src.scrollTop; });
+updateGutter();
+
+// Editing keys: Tab / Shift+Tab indent, Enter keeps the indent (and adds
+// one after '{'), Ctrl/Cmd+Enter runs.
+function edit(text, selStart, selEnd) {
+  // execCommand keeps the browser's undo history; fall back if it's gone.
+  if (!document.execCommand("insertText", false, text)) src.setRangeText(text, src.selectionStart, src.selectionEnd, "end");
+  if (selStart !== undefined) src.setSelectionRange(selStart, selEnd ?? selStart);
+  src.dispatchEvent(new Event("input"));
+}
+src.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); return; }
+  const { selectionStart: a, selectionEnd: b, value: v } = src;
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const lineStart = v.lastIndexOf("\n", a - 1) + 1;
+    if (a === b && !e.shiftKey) return edit("    ");
+    // Indent or outdent every selected line.
+    const block = v.slice(lineStart, b);
+    const changed = e.shiftKey ? block.replace(/^ {1,4}/gm, "") : block.replace(/^/gm, "    ");
+    src.setSelectionRange(lineStart, b);
+    edit(changed, lineStart, lineStart + changed.length);
+  } else if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    const line = v.slice(v.lastIndexOf("\n", a - 1) + 1, a);
+    let indent = line.match(/^\s*/)[0];
+    if (/\{\s*$/.test(line)) indent += "    ";
+    edit("\n" + indent);
+  } else if (e.key === "}" && a === b) {
+    // Outdent a closing brace typed on an otherwise blank line.
+    const lineStart = v.lastIndexOf("\n", a - 1) + 1;
+    if (/^ {4,}$/.test(v.slice(lineStart, a))) {
+      e.preventDefault();
+      src.setSelectionRange(a - 4, a);
+      edit("}");
+    }
+  }
+});
+
+// CPU / GPU: which MemoLang build the server runs. The server says which
+// builds it has (/api/version); GPU is disabled without a CUDA build.
+const RUNTIME_STORE = "memolang-playground-runtime";
+let runtime = "cpu", versions = {};
+function selectRuntime(r) {
+  runtime = r;
+  document.querySelectorAll("#devices button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.runtime === r));
+  $("version").textContent = versions[r] || "";
+  try { localStorage.setItem(RUNTIME_STORE, r); } catch {}
+}
+document.querySelectorAll("#devices button").forEach((btn) => {
+  btn.addEventListener("click", () => { selectRuntime(btn.dataset.runtime); run(); });
+});
+
+document.querySelectorAll("#modes button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    mode = btn.dataset.mode;
+    document.querySelectorAll("#modes button").forEach((b) => b.setAttribute("aria-pressed", b === btn));
+    runBtn.firstChild.textContent = btn.textContent === "Run" ? "Run " : btn.textContent + " ";
+    run();
+  });
+});
+runBtn.addEventListener("click", run);
+
+function render(text) {
+  out.textContent = "";
+  for (const line of text.split("\n")) {
+    const span = document.createElement("span");
+    if (/\berror\b|^runtime error|\[stopped/.test(line)) span.className = "l-err";
+    else if (/\bwarning\b/.test(line)) span.className = "l-warn";
+    else if (/^main\(\) returned|: OK\b/.test(line)) span.className = "l-ok";
+    else if (/^\s*\d+ \||^\s*\|/.test(line)) span.className = "l-dim";
+    span.textContent = line + "\n";
+    out.appendChild(span);
+  }
+}
+
+// Password: asked for when the server says it needs one, kept in this
+// browser, sent with every run. A 401 asks again.
+const PW_STORE = "memolang-playground-password";
+let password = "";
+try { password = localStorage.getItem(PW_STORE) || ""; } catch {}
+function askPassword(wrong) {
+  return new Promise((resolve) => {
+    const dlg = $("lock"), input = $("lock-input"), msg = $("lock-msg");
+    msg.className = wrong ? "bad" : "";
+    msg.textContent = wrong ? "Wrong password. Try again."
+      : "This playground runs code on its owner's machine, so it needs a password.";
+    input.value = "";
+    dlg.addEventListener("close", () => {
+      if (!input.value) return resolve(false); // Escape: stay locked.
+      password = input.value;
+      try { localStorage.setItem(PW_STORE, password); } catch {}
+      resolve(true);
+    }, { once: true });
+    dlg.showModal();
+    input.focus();
+  });
+}
+
+let inflight = null;
+async function run(retried) {
+  inflight?.abort();
+  const ctrl = (inflight = new AbortController());
+  $("app").classList.add("busy");
+  runBtn.disabled = true;
+  try {
+    const res = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Playground-Password": password },
+      body: JSON.stringify({ source: src.value, mode, runtime }),
+      signal: ctrl.signal,
+    });
+    if (res.status === 401) {
+      const unlocked = await askPassword(retried === true || password !== "");
+      if (inflight === ctrl) inflight = null;
+      if (!unlocked) {
+        render("Locked: enter the password to run code.");
+        $("app").classList.remove("busy");
+        runBtn.disabled = false;
+        return;
+      }
+      return run(true);
+    }
+    const r = await res.json();
+    if (!res.ok) { render("error: " + (r.error || res.statusText)); $("status").hidden = true; return; }
+    render([r.stdout, r.stderr].filter((s) => s.trim()).join("\n").trimEnd() || "(no output)");
+    const st = $("status");
+    st.hidden = false;
+    st.textContent = r.exit === 0 ? "ok" : r.exit === -1 ? "timeout" : "exit " + r.exit;
+    st.className = "pill " + (r.exit === 0 ? "ok" : "err");
+    $("time").textContent = r.runtime.toUpperCase() + " · " + r.ms + " ms";
+  } catch (err) {
+    if (err.name === "AbortError") return;
+    render("error: can't reach the playground server (" + err.message + ").\nStart it with: python3 web/server.py");
+    $("status").hidden = true;
+  } finally {
+    if (inflight === ctrl) { $("app").classList.remove("busy"); runBtn.disabled = false; }
+  }
+}
+
+fetch("/api/version").then((r) => r.json()).then((v) => {
+  versions = v.runtimes || {};
+  for (const b of document.querySelectorAll("#devices button")) {
+    const has = b.dataset.runtime in versions;
+    b.disabled = !has;
+    if (!has) b.title = "The server has no " + (b.dataset.runtime === "gpu" ? "CUDA" : "CPU") +
+      " build. Build it and restart web/server.py (see the top of server.py).";
+  }
+  let saved = null;
+  try { saved = localStorage.getItem(RUNTIME_STORE); } catch {}
+  selectRuntime(saved in versions ? saved : ("cpu" in versions ? "cpu" : Object.keys(versions)[0] || "cpu"));
+}).catch(() => {});
+</script>
+</body>
+</html>

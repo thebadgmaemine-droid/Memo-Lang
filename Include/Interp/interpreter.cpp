@@ -974,6 +974,24 @@ Value Interpreter::evalCall(const CallExpr &call) {
   const auto &callee = static_cast<const NameExpr &>(call.callee());
   const sema::Symbol &symbol = sema_.symbol(SymbolId{symbolOf(callee)});
 
+  if (symbol.kind == sema::Symbol::Kind::Builtin && symbol.name == "print") {
+    // Formatted as an f-string's `{x}` is, so compiled code prints the same.
+    const Expr &arg = *call.args()[0];
+    Value v = eval(arg);
+    std::string text;
+    if (isInt(v))
+      text = runtime::formatInt(std::get<std::int64_t>(v),
+                                isU64(arg.resolvedType()));
+    else if (isFloat(v))
+      text = runtime::formatFloat(std::get<double>(v));
+    else if (std::holds_alternative<bool>(v))
+      text = runtime::formatBool(std::get<bool>(v));
+    else if (std::holds_alternative<std::string>(v))
+      text = std::get<std::string>(v);
+    text += '\n';
+    std::fwrite(text.data(), 1, text.size(), stdout);
+    return std::monostate{};
+  }
   if (symbol.kind == sema::Symbol::Kind::Builtin) { // copy(x)
     Value value = eval(*call.args()[0]);
     // Without destructive reads a program never needs to copy, so the

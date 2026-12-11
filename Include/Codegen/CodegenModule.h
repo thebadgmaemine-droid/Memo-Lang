@@ -104,6 +104,7 @@ enum class RuntimeFn {
   PrintBool,
   PrintStr,
   PrintMatrix,
+  PrintLine,    // The print() built-in: text and a newline.
   PrintNothing, // Keep last: kRuntimeFnCount counts up to it.
 };
 inline constexpr std::size_t kRuntimeFnCount =
