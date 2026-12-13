@@ -1,9 +1,22 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MemoLang Manual</title>
+<script>
+  // Pick the language before the page paints: ?lang=, then the saved choice,
+  // then the browser's language.
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("memolang-lang"); } catch (e) {}
+    var asked = new URLSearchParams(location.search).get("lang");
+    var lang = asked || saved || ((navigator.language || "").toLowerCase().startsWith("vi") ? "vi" : "en");
+    if (lang !== "vi") lang = "en";
+    document.documentElement.dataset.lang = lang;
+    document.documentElement.lang = lang;
+  })();
+</script>
 <style>
   :root {
     --bg: #f6f6f4;
@@ -34,14 +47,26 @@
   * { box-sizing: border-box; }
   html { scroll-padding-top: 16px; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); }
+
+  /* One copy of the text per language; only the chosen one shows. */
+  [data-l] { display: none; }
+  html[data-lang="en"] [data-l="en"], html[data-lang="vi"] [data-l="vi"] { display: revert; }
+
   .layout { display: grid; grid-template-columns: 220px minmax(0, 760px); gap: 40px; max-width: 1060px; margin: 0 auto; padding: 32px 20px 80px; }
   nav { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; font-size: 13px; }
   nav .brand { font-weight: 650; font-size: 16px; margin-bottom: 4px; }
-  nav .back { display: inline-block; margin-bottom: 16px; color: var(--accent); text-decoration: none; }
+  nav .back { display: inline-block; margin-bottom: 14px; color: var(--accent); text-decoration: none; }
   nav .back:hover { text-decoration: underline; }
   nav ol { list-style: none; margin: 0; padding: 0; }
   nav li a { display: block; padding: 3px 8px; border-radius: 6px; color: var(--muted); text-decoration: none; }
   nav li a:hover { color: var(--text); background: var(--panel); }
+  nav li a.hl { color: var(--accent); font-weight: 600; }
+
+  .lang { display: inline-flex; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 2px; margin-bottom: 16px; }
+  .lang button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; padding: 3px 12px; border-radius: 6px; cursor: pointer; }
+  .lang button:hover { color: var(--text); }
+  .lang button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
   main { min-width: 0; }
   h1 { font-size: 28px; letter-spacing: -.02em; margin: 0 0 4px; }
   .lede { color: var(--muted); margin: 0 0 32px; }
@@ -58,9 +83,22 @@
   table { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
   th, td { text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { font-weight: 600; font-size: 13px; color: var(--muted); }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
   tr:last-child td { border-bottom: 0; }
+  .good { color: var(--ok); font-weight: 600; }
+  .bad { color: var(--err); font-weight: 600; }
   .note { border-left: 3px solid var(--accent); background: var(--panel); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 0 0 14px; }
-  .note.err { border-left-color: var(--err); }
+  .small { font-size: 13px; color: var(--muted); }
+
+  .benefits { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 0 0 20px; }
+  .benefit { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .benefit b { display: block; margin-bottom: 4px; }
+  .benefit p { margin: 0; font-size: 14px; color: var(--muted); }
+  .stat { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 20px; }
+  .stat div { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .stat strong { display: block; font-size: 24px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 13px; color: var(--muted); }
+
   @media (max-width: 760px) {
     .layout { grid-template-columns: 1fr; gap: 16px; }
     nav { position: static; max-height: none; }
@@ -72,9 +110,14 @@
 <div class="layout">
 <nav aria-label="Contents">
   <div class="brand">MemoLang</div>
-  <a class="back" href="/">← Back to the playground</a>
-  <ol>
+  <a class="back" href="/"><span data-l="en">← Back to the playground</span><span data-l="vi">← Về trang chạy thử</span></a>
+  <div class="lang" role="group" aria-label="Language / Ngôn ngữ">
+    <button type="button" data-set-lang="en" aria-pressed="false">EN</button>
+    <button type="button" data-set-lang="vi" aria-pressed="false">VN</button>
+  </div>
+  <ol data-l="en">
     <li><a href="#overview">Overview</a></li>
+    <li><a href="#performance" class="hl">Performance and benefits</a></li>
     <li><a href="#structure">Program structure</a></li>
     <li><a href="#lexical">Comments and literals</a></li>
     <li><a href="#types">Types</a></li>
@@ -92,9 +135,31 @@
     <li><a href="#imports">Imports</a></li>
     <li><a href="#keywords">Reserved words</a></li>
   </ol>
+  <ol data-l="vi">
+    <li><a href="#vi-overview">Tổng quan</a></li>
+    <li><a href="#vi-performance" class="hl">Hiệu năng và lợi ích</a></li>
+    <li><a href="#vi-structure">Cấu trúc chương trình</a></li>
+    <li><a href="#vi-lexical">Chú thích và hằng trực kiện</a></li>
+    <li><a href="#vi-types">Kiểu dữ liệu</a></li>
+    <li><a href="#vi-variables">Biến và hằng</a></li>
+    <li><a href="#vi-operators">Toán tử</a></li>
+    <li><a href="#vi-control">Điều khiển luồng</a></li>
+    <li><a href="#vi-functions">Hàm</a></li>
+    <li><a href="#vi-strings">Chuỗi và f-string</a></li>
+    <li><a href="#vi-matrices">Ma trận</a></li>
+    <li><a href="#vi-consume">Đọc hủy</a></li>
+    <li><a href="#vi-pointers">Con trỏ</a></li>
+    <li><a href="#vi-exceptions">Ngoại lệ</a></li>
+    <li><a href="#vi-builtins">Hàm dựng sẵn</a></li>
+    <li><a href="#vi-macros">Macro</a></li>
+    <li><a href="#vi-imports">Nhập tệp</a></li>
+    <li><a href="#vi-keywords">Từ dành riêng</a></li>
+  </ol>
 </nav>
 
 <main>
+<!-- ======================================================= ENGLISH -->
+<div data-l="en" lang="en">
 <h1>MemoLang language manual</h1>
 <p class="lede">Syntax and rules of MemoLang 0.1: a small, statically typed language with first-class matrices whose memory is freed as soon as a value is consumed.</p>
 
@@ -116,6 +181,46 @@ def main() -> float {
   <li>Every value has a type that is checked before the program runs.</li>
   <li>The compiler tracks which matrices have been <a href="#consume">consumed</a>, and rejects code that uses one afterwards.</li>
 </ul>
+
+<h2 id="performance">Performance and benefits</h2>
+<p>MemoLang is built around one idea: <strong>free each matrix's memory the moment the program no longer needs it</strong>, and let the compiler, not the programmer, work out when that is.</p>
+<div class="benefits">
+  <div class="benefit"><b>Less memory, no manual freeing</b><p>Matrices are freed as soon as they are consumed. On the benchmarks, this uses as little memory as C++ code that frees every matrix by hand right after its last use.</p></div>
+  <div class="benefit"><b>Mistakes caught before running</b><p>Using a matrix after it was consumed, returning a pointer to a local, or storing a constant that doesn't fit are compile errors, not crashes. One run reports every mistake.</p></div>
+  <div class="benefit"><b>Familiar syntax</b><p>Python-style operators (<code>and</code>, <code>//</code>, <code>**</code>, <code>@</code>, f-strings, <code>for … in range</code>) with C-style braces and static types.</p></div>
+  <div class="benefit"><b>One program, several back ends</b><p>The same code runs in the interpreter, or compiles to native code through LLVM (<code>-O0</code> to <code>-O3</code>). Matrix operations run on the CPU, or on an NVIDIA GPU in a CUDA build.</p></div>
+</div>
+
+<h3>Measured results</h3>
+<div class="stat">
+  <div><strong class="good">−82%</strong><span>peak matrix memory, best workload</span></div>
+  <div><strong>3 of 4</strong><span>workloads use less memory</span></div>
+  <div><strong>= C++</strong><span>matches hand-freed C++ on all 3</span></div>
+  <div><strong>+12–14%</strong><span>compile-check time for the analysis</span></div>
+</div>
+<p>Peak matrix memory in MiB, from the project's benchmarks (<code>benchmarks/</code>):</p>
+<table>
+  <tr><th>Workload</th><th class="n">Freed at end of scope</th><th class="n">Destructive reads</th><th class="n">Change</th><th class="n">C++, freed by hand</th></tr>
+  <tr><td><code>named_chain</code></td><td class="n">4.25</td><td class="n">0.75</td><td class="n good">−82.4%</td><td class="n">0.75</td></tr>
+  <tr><td><code>layer_loop</code></td><td class="n">1.25</td><td class="n">0.75</td><td class="n good">−40.0%</td><td class="n">0.75</td></tr>
+  <tr><td><code>single_expression</code></td><td class="n">2.50</td><td class="n">2.25</td><td class="n good">−10.0%</td><td class="n">2.25</td></tr>
+  <tr><td><code>power_iteration</code></td><td class="n">0.75</td><td class="n">1.00</td><td class="n bad">+33.3%</td><td class="n">0.75</td></tr>
+</table>
+<ul>
+  <li><strong>The workloads:</strong>
+    <ul>
+      <li><code>named_chain</code>: straight-line code with eight named intermediate results.</li>
+      <li><code>layer_loop</code>: 16 iterations of two <code>@</code> each, like the layers of a network.</li>
+      <li><code>single_expression</code>: eight matrices multiplied in one expression.</li>
+      <li><code>power_iteration</code>: one matrix reused in every iteration.</li>
+    </ul>
+  </li>
+  <li><strong>The cost:</strong> when a matrix has to be kept, every use needs a <code>copy()</code>. In <code>power_iteration</code>, that raises peak memory by 33% and the number of allocations from 19 to 35. Destructive reads free memory <em>earlier</em>; they don't allocate less.</li>
+  <li><strong>Fair comparison:</strong> MemoLang's end-of-scope mode uses exactly as much memory as the same program in plain C++.</li>
+  <li><strong>Cheap analysis:</strong> on a generated 93,000-line program, the analysis takes about 18 ms of a 146 ms check.</li>
+</ul>
+<div class="note"><strong>Speed hasn't been measured yet.</strong> CPU run times of the same code varied by up to 3.7× between runs, more than the differences between versions, so they show no speed difference either way. GPU timings have not been measured. Memory figures are exact, and carry over to the GPU, because they depend only on when matrices are freed.</div>
+<p class="small">Conditions: 256×256 <code>f32</code> matrices (0.25 MiB each), CPU matrix runtime, median of 5 runs, Intel Core i7-1185G7, Windows 11, MSVC Release build, 2026-11-23. Full results: <code>docs/results/README.md</code>. To see the effect on your own program, use <strong>Compare</strong> in the playground: it runs the program both ways and reports the memory each used.</p>
 
 <h2 id="structure">Program structure</h2>
 <p>A file is a list of top-level statements: function definitions, <code>extern</code> declarations, global variables, macros, imports and ordinary statements.</p>
@@ -502,7 +607,507 @@ import counter;               <span class="c"># counter.memo next to this file</
 <p><strong>Keywords:</strong> <code>and as break case catch const def else extern false for if import in is macro none not nullptr or return sizeof static throw true try while</code></p>
 <p><strong>Type names:</strong> <code>int i8 i16 i32 i64 u8 u16 u32 u64 byte float f32 f64 bool str void matrix</code></p>
 <p>Also reserved, with no meaning yet: <code>pointer</code>. Neither keywords nor type names can be used as identifiers.</p>
+</div>
+
+<!-- ===================================================== TIẾNG VIỆT -->
+<div data-l="vi" lang="vi">
+<h1>Hướng dẫn ngôn ngữ MemoLang</h1>
+<p class="lede">Cú pháp và quy tắc của MemoLang 0.1: một ngôn ngữ nhỏ, kiểu tĩnh, có ma trận là kiểu dữ liệu gốc, và bộ nhớ của ma trận được giải phóng ngay khi giá trị bị tiêu thụ.</p>
+
+<h2 id="vi-overview">Tổng quan</h2>
+<pre><code><span class="c"># Tổng các phần tử của ma trận đơn vị 3×3 nhân với một ma trận ngẫu nhiên.</span>
+extern def identity_matrix(int n) -> matrix&lt;float&gt;;
+extern def random_matrix(int rows, int cols) -> matrix&lt;float&gt;;
+extern def matrix_sum(matrix&lt;float&gt; m) -> float;
+
+def main() -> float {
+    matrix&lt;float&gt; r = random_matrix(3, 3);
+    float total = matrix_sum(copy(r));
+    print(f"total = {total:.3f}");
+    return matrix_sum(identity_matrix(3) @ r);   <span class="c"># r bị tiêu thụ tại đây</span>
+}</code></pre>
+<ul>
+  <li>Khối lệnh dùng ngoặc nhọn <code>{ }</code>; câu lệnh kết thúc bằng <code>;</code>. Thụt lề không có ý nghĩa.</li>
+  <li>Điều kiện không cần ngoặc tròn: <code>if x &gt; 0 { … }</code>.</li>
+  <li>Mọi giá trị đều có kiểu, và kiểu được kiểm tra trước khi chương trình chạy.</li>
+  <li>Trình biên dịch theo dõi ma trận nào đã bị <a href="#vi-consume">tiêu thụ</a>, và báo lỗi nếu mã dùng lại ma trận đó.</li>
+</ul>
+
+<h2 id="vi-performance">Hiệu năng và lợi ích</h2>
+<p>MemoLang được xây dựng quanh một ý tưởng: <strong>giải phóng bộ nhớ của mỗi ma trận ngay khi chương trình không còn cần đến nó</strong>, và để trình biên dịch, chứ không phải lập trình viên, xác định thời điểm đó.</p>
+<div class="benefits">
+  <div class="benefit"><b>Ít bộ nhớ hơn, không cần giải phóng thủ công</b><p>Ma trận được giải phóng ngay khi bị tiêu thụ. Trên các bài đo, mức dùng bộ nhớ thấp bằng mã C++ giải phóng từng ma trận bằng tay ngay sau lần dùng cuối.</p></div>
+  <div class="benefit"><b>Bắt lỗi trước khi chạy</b><p>Dùng ma trận đã bị tiêu thụ, trả về con trỏ tới biến cục bộ, hay gán hằng số vượt phạm vi kiểu đều là lỗi biên dịch, không phải lỗi lúc chạy. Một lần biên dịch báo hết mọi lỗi.</p></div>
+  <div class="benefit"><b>Cú pháp quen thuộc</b><p>Toán tử kiểu Python (<code>and</code>, <code>//</code>, <code>**</code>, <code>@</code>, f-string, <code>for … in range</code>) kết hợp với ngoặc nhọn kiểu C và kiểu tĩnh.</p></div>
+  <div class="benefit"><b>Một chương trình, nhiều nền chạy</b><p>Cùng một mã có thể chạy bằng trình thông dịch, hoặc biên dịch ra mã máy qua LLVM (<code>-O0</code> đến <code>-O3</code>). Phép toán ma trận chạy trên CPU, hoặc trên GPU NVIDIA với bản dựng CUDA.</p></div>
+</div>
+
+<h3>Kết quả đo được</h3>
+<div class="stat">
+  <div><strong class="good">−82%</strong><span>bộ nhớ ma trận đỉnh, bài đo tốt nhất</span></div>
+  <div><strong>3 / 4</strong><span>bài đo dùng ít bộ nhớ hơn</span></div>
+  <div><strong>= C++</strong><span>bằng C++ giải phóng thủ công ở cả 3 bài</span></div>
+  <div><strong>+12–14%</strong><span>thời gian kiểm tra thêm cho phân tích</span></div>
+</div>
+<p>Bộ nhớ ma trận đỉnh (MiB), từ các bài đo của dự án (<code>benchmarks/</code>):</p>
+<table>
+  <tr><th>Bài đo</th><th class="n">Giải phóng cuối phạm vi</th><th class="n">Đọc hủy</th><th class="n">Thay đổi</th><th class="n">C++, giải phóng thủ công</th></tr>
+  <tr><td><code>named_chain</code></td><td class="n">4.25</td><td class="n">0.75</td><td class="n good">−82.4%</td><td class="n">0.75</td></tr>
+  <tr><td><code>layer_loop</code></td><td class="n">1.25</td><td class="n">0.75</td><td class="n good">−40.0%</td><td class="n">0.75</td></tr>
+  <tr><td><code>single_expression</code></td><td class="n">2.50</td><td class="n">2.25</td><td class="n good">−10.0%</td><td class="n">2.25</td></tr>
+  <tr><td><code>power_iteration</code></td><td class="n">0.75</td><td class="n">1.00</td><td class="n bad">+33.3%</td><td class="n">0.75</td></tr>
+</table>
+<ul>
+  <li><strong>Các bài đo:</strong>
+    <ul>
+      <li><code>named_chain</code>: mã tuần tự với tám kết quả trung gian có tên.</li>
+      <li><code>layer_loop</code>: 16 vòng lặp, mỗi vòng hai phép <code>@</code>, giống các lớp của mạng nơ-ron.</li>
+      <li><code>single_expression</code>: tám ma trận nhân với nhau trong một biểu thức.</li>
+      <li><code>power_iteration</code>: một ma trận được dùng lại ở mọi vòng lặp.</li>
+    </ul>
+  </li>
+  <li><strong>Cái giá phải trả:</strong> khi cần giữ lại một ma trận, mỗi lần dùng phải gọi <code>copy()</code>. Trong <code>power_iteration</code>, điều này làm bộ nhớ đỉnh tăng 33% và số lần cấp phát tăng từ 19 lên 35. Đọc hủy giải phóng bộ nhớ <em>sớm hơn</em>, chứ không cấp phát ít hơn.</li>
+  <li><strong>So sánh công bằng:</strong> chế độ giải phóng cuối phạm vi của MemoLang dùng đúng bằng lượng bộ nhớ của cùng chương trình viết bằng C++ thông thường.</li>
+  <li><strong>Phân tích tốn ít chi phí:</strong> với một chương trình sinh tự động dài 93.000 dòng, phần phân tích mất khoảng 18 ms trong tổng 146 ms kiểm tra.</li>
+</ul>
+<div class="note"><strong>Tốc độ chưa được đo.</strong> Thời gian chạy trên CPU của cùng một mã chênh nhau tới 3,7 lần giữa các lần chạy, lớn hơn chênh lệch giữa các phiên bản, nên các số liệu đó không cho thấy khác biệt tốc độ theo hướng nào. Thời gian trên GPU chưa được đo. Số liệu bộ nhớ là chính xác và đúng cả trên GPU, vì chúng chỉ phụ thuộc vào thời điểm ma trận được giải phóng.</div>
+<p class="small">Điều kiện đo: ma trận <code>f32</code> 256×256 (0,25 MiB mỗi ma trận), thư viện ma trận trên CPU, trung vị của 5 lần chạy, Intel Core i7-1185G7, Windows 11, bản dựng Release MSVC, ngày 23/11/2026. Kết quả đầy đủ: <code>docs/results/README.md</code>. Để xem hiệu quả trên chương trình của bạn, dùng chế độ <strong>Compare</strong> trong trang chạy thử: chương trình được chạy theo cả hai cách và báo lượng bộ nhớ mỗi cách dùng.</p>
+
+<h2 id="vi-structure">Cấu trúc chương trình</h2>
+<p>Một tệp là danh sách các câu lệnh cấp cao nhất: định nghĩa hàm, khai báo <code>extern</code>, biến toàn cục, macro, lệnh nhập tệp và các câu lệnh thông thường.</p>
+<ul>
+  <li>Khi chạy, các câu lệnh cấp cao nhất được thực hiện theo thứ tự, rồi <code>main()</code> được gọi. Chương trình không có <code>main()</code> sẽ gặp lỗi lúc chạy.</li>
+  <li>Giá trị <code>main()</code> trả về được in ra dưới dạng <code>main() returned …</code>. <code>main</code> có thể trả về bất kỳ kiểu nào, hoặc không trả về gì.</li>
+  <li>Có thể gọi hàm trước vị trí định nghĩa của nó trong tệp.</li>
+  <li><code>return</code> bên ngoài hàm là lỗi.</li>
+</ul>
+<pre><code>int count = 0;                <span class="c"># biến toàn cục</span>
+print("set-up runs first");   <span class="c"># mã cấp cao nhất chạy trước main()</span>
+
+def main() -> int {
+    count++;
+    return count;
+}</code></pre>
+
+<h2 id="vi-lexical">Chú thích và hằng trực kiện</h2>
+<h3>Chú thích</h3>
+<pre><code><span class="c"># Chú thích một dòng.</span>
+<span class="c">/* Chú thích nhiều dòng.
+   Không lồng được vào nhau. */</span></code></pre>
+<p><code>//</code> <strong>không</strong> phải chú thích: đó là toán tử chia lấy phần nguyên.</p>
+
+<h3>Định danh</h3>
+<p>Gồm chữ cái, chữ số và <code>_</code>, không bắt đầu bằng chữ số. Phân biệt chữ hoa và chữ thường. Không được dùng <a href="#vi-keywords">từ khóa và tên kiểu</a> làm tên.</p>
+
+<h3>Số</h3>
+<table>
+  <tr><th>Dạng</th><th>Ví dụ</th><th>Kiểu</th></tr>
+  <tr><td>Số nguyên thập phân</td><td><code>42</code>, <code>0</code></td><td><code>int</code>; vượt phạm vi <code>int</code>, tới 2<sup>64</sup>−1, là <code>u64</code></td></tr>
+  <tr><td>Thập lục phân và nhị phân</td><td><code>0xFF</code>, <code>0b101</code></td><td>Như số thập phân</td></tr>
+  <tr><td>Số thực</td><td><code>2.5</code>, <code>.5</code>, <code>1e3</code>, <code>6.02e-23</code></td><td><code>float</code></td></tr>
+  <tr><td>Hậu tố <code>f</code></td><td><code>1.5f</code></td><td><code>f32</code></td></tr>
+</table>
+<p>Hằng số quá lớn so với <code>u64</code>, hoặc số thực vượt phạm vi như <code>1e999</code>, là lỗi. Số viết liền với chữ cái, như <code>12abc</code>, cũng là lỗi.</p>
+
+<h3>Các hằng trực kiện khác</h3>
+<ul>
+  <li><code>true</code>, <code>false</code>: giá trị kiểu <code>bool</code>.</li>
+  <li><code>"text"</code>: một <code>str</code>. Xem <a href="#vi-strings">Chuỗi</a>.</li>
+  <li><code>f"x = {x}"</code>: chuỗi nội suy.</li>
+  <li><code>none</code> hoặc <code>nullptr</code>: con trỏ rỗng. Hai cách viết có nghĩa như nhau.</li>
+</ul>
+
+<h2 id="vi-types">Kiểu dữ liệu</h2>
+<table>
+  <tr><th>Kiểu</th><th>Ý nghĩa</th><th>Kích thước</th></tr>
+  <tr><td><code>int</code> (= <code>i64</code>)</td><td>Số nguyên có dấu 64 bit</td><td>8</td></tr>
+  <tr><td><code>i8</code> <code>i16</code> <code>i32</code></td><td>Số nguyên có dấu</td><td>1, 2, 4</td></tr>
+  <tr><td><code>byte</code> (= <code>u8</code>)</td><td>Số nguyên không dấu 8 bit</td><td>1</td></tr>
+  <tr><td><code>u16</code> <code>u32</code> <code>u64</code></td><td>Số nguyên không dấu</td><td>2, 4, 8</td></tr>
+  <tr><td><code>float</code> (= <code>f64</code>)</td><td>Số thực dấu phẩy động 64 bit</td><td>8</td></tr>
+  <tr><td><code>f32</code></td><td>Số thực dấu phẩy động 32 bit</td><td>4</td></tr>
+  <tr><td><code>bool</code></td><td><code>true</code> hoặc <code>false</code></td><td>1</td></tr>
+  <tr><td><code>str</code></td><td>Chuỗi ký tự</td><td>8</td></tr>
+  <tr><td><code>matrix&lt;T&gt;</code>, <code>matrix&lt;T, R, C&gt;</code></td><td>Ma trận số. Xem <a href="#vi-matrices">Ma trận</a></td><td>8</td></tr>
+  <tr><td><code>T*</code>, <code>T**</code>, …</td><td>Con trỏ tới <code>T</code>. Xem <a href="#vi-pointers">Con trỏ</a></td><td>8</td></tr>
+  <tr><td><code>void</code></td><td>Không có giá trị. Chỉ dùng làm kiểu trả về</td><td>—</td></tr>
+</table>
+<p><code>sizeof(T)</code> cho kích thước tính bằng byte, như trong bảng. <code>sizeof(void)</code> là lỗi.</p>
+
+<h3>Chuyển đổi kiểu</h3>
+<ul>
+  <li><strong>Ngầm định:</strong>
+    <ul>
+      <li>Số nguyên bất kỳ chuyển được sang số thực: <code>float f = 1;</code></li>
+      <li>Các kiểu số nguyên chuyển được sang nhau.</li>
+      <li>Số thực <em>không</em> tự chuyển sang số nguyên. <code>int i = 2.5;</code> là lỗi.</li>
+    </ul>
+  </li>
+  <li><strong>Ép kiểu tường minh:</strong> <code>x as T</code>, hoặc kiểu gọi hàm <code>T(x)</code>:
+    <ul>
+      <li>Số thực sang số nguyên bỏ phần thập phân, làm tròn về 0: <code>3.9 as int</code> là <code>3</code>.</li>
+      <li>Thu hẹp số nguyên thì giá trị quay vòng: <code>300 as byte</code> là <code>44</code>.</li>
+      <li>Ép kiểu sang hoặc từ <code>str</code> hay con trỏ là lỗi.</li>
+    </ul>
+  </li>
+  <li><strong>Hằng số phải vừa kiểu:</strong> gán, truyền hoặc trả về một hằng số nguyên không vừa kiểu đích là lỗi, ví dụ <code>u8 x = 256;</code> hoặc <code>u32 y = -1;</code>. Dùng <code>as</code> nếu bạn muốn giá trị quay vòng.</li>
+  <li><strong>Phép tính quay vòng:</strong> phép tính trên biến sẽ quay vòng lúc chạy. Ví dụ, một <code>u8</code> đang là 255 cộng 1 thành 0. Kiểu không dấu được so sánh, chia và dịch bit theo kiểu không dấu.</li>
+</ul>
+
+<h2 id="vi-variables">Biến và hằng</h2>
+<pre><code>int x = 3;
+float y;                      <span class="c"># không có giá trị đầu: 0 / "" / false / none</span>
+const limit = 10;             <span class="c"># kiểu suy ra từ giá trị</span>
+const float ratio = 0.5;
+static int calls = 0;         <span class="c"># xem bên dưới</span></code></pre>
+<p>Cú pháp khai báo: <code>[static] [const] [kiểu] tên [= giá_trị];</code>.</p>
+<ul>
+  <li>Khai báo không ghi kiểu, như <code>const limit = 10;</code>, lấy kiểu từ giá trị.</li>
+  <li>Biến khai báo không có giá trị bắt đầu bằng 0: <code>0</code>, <code>""</code>, <code>false</code> hoặc <code>none</code>.</li>
+  <li>Biến <code>const</code> không thể gán lại, tăng giảm, hay lấy địa chỉ.</li>
+  <li><strong>Phạm vi:</strong> biến có phạm vi theo khối. Khối bên trong có thể khai báo biến mới trùng tên với biến bên ngoài (che khuất). Khai báo một tên hai lần trong cùng một khối là lỗi.</li>
+  <li><strong>Biến toàn cục:</strong> biến khai báo ở cấp cao nhất là biến toàn cục, mọi hàm đều thấy được.</li>
+  <li><strong>Biến cục bộ tĩnh:</strong> biến <code>static</code> trong hàm được dùng chung cho mọi lần gọi. Nó được khởi tạo lần đầu tiên câu khai báo chạy, và tồn tại tới khi chương trình kết thúc.</li>
+</ul>
+<pre><code>def counter() -> int {
+    static int calls = 0;
+    calls++;
+    return calls;             <span class="c"># 1, 2, 3, … qua các lần gọi</span>
+}</code></pre>
+<h3>Phép gán</h3>
+<p>Các toán tử gán: <code>=</code>, <code>+=</code>, <code>-=</code>, <code>*=</code>, <code>/=</code> và <code>%=</code>.</p>
+<ul>
+  <li>Phép gán là câu lệnh, không phải biểu thức.</li>
+  <li>Vì <code>/</code> luôn cho số thực, <code>n /= 2</code> với <code>n</code> kiểu <code>int</code> là lỗi. Hãy viết <code>n = n // 2</code>.</li>
+  <li><code>++</code> và <code>--</code> dùng được ở dạng tiền tố hoặc hậu tố, trên biến hoặc <code>*con_trỏ</code>: <code>x++</code> cho giá trị cũ, còn <code>++x</code> cho giá trị mới.</li>
+</ul>
+
+<h2 id="vi-operators">Toán tử</h2>
+<p>Xếp từ độ ưu tiên thấp nhất. Các toán tử hai ngôi cùng mức kết hợp từ trái sang phải, trừ <code>**</code>.</p>
+<table>
+  <tr><th>Mức</th><th>Toán tử</th><th>Ghi chú</th></tr>
+  <tr><td>1</td><td><code>or</code></td><td>Đánh giá tắt; toán hạng <code>bool</code></td></tr>
+  <tr><td>2</td><td><code>and</code></td><td>Đánh giá tắt; toán hạng <code>bool</code></td></tr>
+  <tr><td>3</td><td><code>not</code></td><td><code>not a == b</code> nghĩa là <code>not (a == b)</code></td></tr>
+  <tr><td>4</td><td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code> <code>in</code> <code>not in</code> <code>is</code> <code>is not</code></td><td>So sánh</td></tr>
+  <tr><td>5</td><td><code>|</code></td><td rowspan="4">Chỉ dùng với số nguyên</td></tr>
+  <tr><td>6</td><td><code>^</code></td></tr>
+  <tr><td>7</td><td><code>&amp;</code></td></tr>
+  <tr><td>8</td><td><code>&lt;&lt;</code> <code>&gt;&gt;</code></td></tr>
+  <tr><td>9</td><td><code>+</code> <code>-</code></td><td><code>+</code> cũng dùng để nối chuỗi</td></tr>
+  <tr><td>10</td><td><code>*</code> <code>/</code> <code>//</code> <code>%</code> <code>@</code></td><td><code>@</code> là phép nhân ma trận</td></tr>
+  <tr><td>11</td><td>một ngôi <code>-</code> <code>+</code> <code>~</code> <code>++</code> <code>--</code></td><td><code>~</code> là phép đảo bit</td></tr>
+  <tr><td>12</td><td><code>**</code></td><td>Kết hợp từ phải: <code>2 ** 3 ** 2</code> là 512. Ưu tiên cao hơn dấu trừ một ngôi: <code>-2 ** 2</code> là −4</td></tr>
+  <tr><td>13</td><td><code>*p</code> <code>&amp;x</code></td><td>Giải tham chiếu, lấy địa chỉ</td></tr>
+  <tr><td>14</td><td><code>f(…)</code> <code>x as T</code> <code>x++</code> <code>x--</code></td><td>Hậu tố</td></tr>
+</table>
+<h3>Quy tắc số học</h3>
+<ul>
+  <li><code>/</code> luôn cho <code>float</code>: <code>7 / 2</code> là <code>3.5</code>.</li>
+  <li><code>//</code> là chia lấy phần nguyên và giữ kiểu số nguyên: <code>7 // 2</code> là <code>3</code>, còn <code>-7 // 2</code> là <code>-4</code>, làm tròn về âm vô cùng.</li>
+  <li><code>%</code> nhất quán với <code>//</code>, nên kết quả mang dấu của số chia: <code>-7 % 2</code> là <code>1</code>. Nó cũng dùng được với số thực: <code>7.5 % 2</code> là <code>1.5</code>.</li>
+  <li>Chia nguyên hoặc lấy dư cho 0 là lỗi lúc chạy.</li>
+  <li>Kết hợp số nguyên với số thực cho số thực.</li>
+  <li>Phủ định logic là <code>not</code>. <code>!x</code> là lỗi, vì <code>!</code> chỉ dùng khi gọi <a href="#vi-macros">macro</a>.</li>
+  <li><code>and</code>, <code>or</code>, <code>not</code>, và điều kiện của <code>if</code> và <code>while</code>, cần giá trị <code>bool</code>. Không có chuyển đổi ngầm sang đúng/sai: <code>if 1 { }</code> là lỗi.</li>
+  <li>Số so sánh với số, chuỗi so sánh với chuỗi (cả sáu phép so sánh).</li>
+  <li>Với con trỏ, dùng được <code>==</code>, <code>!=</code>, <code>is</code> và <code>is not</code>; không dùng được <code>&lt;</code> và phép tính trên con trỏ.</li>
+</ul>
+
+<h2 id="vi-control">Điều khiển luồng</h2>
+<h3>if / else</h3>
+<pre><code>if x &gt; 0 {
+    sign = 1;
+} else if x &lt; 0 {
+    sign = -1;
+} else {
+    sign = 0;
+}</code></pre>
+<p>Luôn phải có ngoặc nhọn. Điều kiện phải là <code>bool</code>.</p>
+
+<h3>while</h3>
+<pre><code>while i &lt; 10 { i++; }
+while true {
+    if done() { break; }
+}</code></pre>
+<p><code>break</code> thoát khỏi vòng lặp trong cùng. <code>break</code> bên ngoài vòng lặp là lỗi. Ngôn ngữ không có <code>continue</code>.</p>
+
+<h3>for … in range</h3>
+<pre><code>for i in range(5) { … }             <span class="c"># 0, 1, 2, 3, 4</span>
+for i in range(2, 8) { … }          <span class="c"># 2 … 7</span>
+for i in range(10, 0, -3) { … }     <span class="c"># 10, 7, 4, 1</span></code></pre>
+<ul>
+  <li><code>for</code> chỉ lặp qua <code>range(…)</code>, với tham số như trong Python: điểm cuối; điểm đầu và điểm cuối; hoặc điểm đầu, điểm cuối và bước nhảy.</li>
+  <li>Biến lặp là biến mới ở mỗi vòng. Gán giá trị cho nó không làm thay đổi vòng lặp.</li>
+  <li><code>x in range(…)</code> và <code>x not in range(…)</code> kiểm tra phần tử thuộc dãy mà không cần lặp: <code>4 in range(0, 10, 2)</code> là <code>true</code>.</li>
+  <li>Không thể dùng <code>range</code> ở chỗ nào khác.</li>
+</ul>
+
+<h3>case</h3>
+<pre><code>case x {
+    0       { return "zero"; }
+    1, 2, 3 { return "small"; }
+    -1      { return "minus one"; }
+    else    { return "other"; }
+}</code></pre>
+<p>Các nhánh được thử theo thứ tự, và nhánh đầu tiên có giá trị khớp sẽ chạy. Không có chuyện rơi xuống nhánh tiếp theo. Mỗi nhánh liệt kê một hoặc nhiều giá trị, cách nhau bằng dấu phẩy. Nhánh <code>else</code> là tùy chọn và phải đứng cuối. <code>case</code> dùng được với số, <code>bool</code> và <code>str</code>.</p>
+
+<h3>return</h3>
+<p><code>return giá_trị;</code>, hoặc <code>return;</code> trong hàm không trả về gì. Hàm có trả về giá trị thì mọi nhánh đều phải trả về: chạy tới cuối hàm mà không gặp <code>return</code> là lỗi biên dịch. Vòng lặp <code>while true</code> không có <code>break</code> được coi là không bao giờ kết thúc.</p>
+
+<h2 id="vi-functions">Hàm</h2>
+<pre><code>def area(float w, float h) -> float {
+    return w * h;
+}
+
+def greet(str name) {                <span class="c"># không có "->": kiểu trả về được suy ra</span>
+    print(f"hello, {name}");
+}
+
+extern def identity_matrix(int n) -> matrix&lt;float&gt;;   <span class="c"># do thư viện chạy cung cấp</span></code></pre>
+<ul>
+  <li>Tham số được viết <code>kiểu tên</code>, cách nhau bằng dấu phẩy. Tham số không có giá trị mặc định.</li>
+  <li><strong>Tham số theo tên:</strong> có thể truyền đối số theo tên, sau các đối số theo vị trí: <code>sub(b = 1, a = 10)</code>, <code>named(3, y = 4)</code>. Mỗi tham số phải được truyền đúng một lần.</li>
+  <li><strong>Suy ra kiểu trả về:</strong> khi không ghi <code>-&gt; kiểu</code>, kiểu trả về được suy ra từ các câu lệnh <code>return</code>.
+    <ul>
+      <li>Khi các kiểu khác nhau, kiểu được mở rộng: <code>u8</code> và <code>int</code> cho <code>int</code>; <code>int</code> và <code>float</code> cho <code>float</code>.</li>
+      <li>Các kiểu không liên quan, như <code>int</code> và <code>str</code>, là lỗi.</li>
+      <li>Không có <code>return</code> kèm giá trị nghĩa là <code>void</code>.</li>
+      <li>Hàm đệ quy phải ghi rõ kiểu trả về.</li>
+    </ul>
+  </li>
+  <li>Hàm không thể lồng nhau, dùng làm giá trị, hay định nghĩa lại. Các hàm dựng sẵn <code>copy</code>, <code>print</code> và <code>range</code> cũng không thể định nghĩa lại.</li>
+  <li>Đối số được truyền theo giá trị. Dùng <a href="#vi-pointers">con trỏ</a> để hàm thay đổi được biến của nơi gọi. Đối số ma trận được <a href="#vi-consume">chuyển quyền sở hữu</a>.</li>
+  <li>Không thể dùng giá trị của lời gọi hàm <code>void</code>.</li>
+</ul>
+
+<h2 id="vi-strings">Chuỗi và f-string</h2>
+<ul>
+  <li><strong>Chuỗi:</strong>
+    <ul>
+      <li>Hằng chuỗi nằm trên một dòng, trong dấu ngoặc kép.</li>
+      <li>Các ký tự thoát: <code>\n</code>, <code>\t</code>, <code>\r</code>, <code>\0</code>, <code>\\</code> và <code>\"</code>.</li>
+      <li><code>+</code> nối hai chuỗi, và <code>s += "x"</code> nối thêm vào cuối.</li>
+    </ul>
+  </li>
+  <li><strong>Chuỗi nội suy:</strong> <code>f"…"</code> chèn biểu thức trong ngoặc nhọn:
+    <ul>
+      <li>Viết <code>{{</code> và <code>}}</code> để có ngoặc nhọn thật.</li>
+      <li>Biểu thức được chèn không được chứa dấu ngoặc kép hay ngoặc nhọn.</li>
+      <li>Ký tự thoát dùng như trong chuỗi thường.</li>
+    </ul>
+  </li>
+</ul>
+<pre><code>int i = -42;
+float f = 2.5;
+f"{i}"              <span class="c"># "-42"</span>
+f"{f:.2f}"          <span class="c"># "2.50"   số chữ số thập phân cố định</span>
+f"{1.0 / 3.0:.3}"   <span class="c"># "0.333"</span>
+f"{true} {not true}" <span class="c"># "true false"</span>
+f"{{literal}} {{{i}}}"  <span class="c"># "{literal} {-42}"</span>
+f"{label(s, i + 1)}!"   <span class="c"># gọi hàm được trong ngoặc nhọn</span></code></pre>
+<p>Mỗi giá trị được chèn phải là số, <code>bool</code> hoặc <code>str</code>. Không định dạng được ma trận, nhưng được với một số tính từ ma trận, ví dụ <code>f"{matrix_sum(copy(m))}"</code>.</p>
+
+<h2 id="vi-matrices">Ma trận</h2>
+<p><code>matrix&lt;float&gt;</code> là ma trận số thực 64 bit, còn <code>matrix&lt;f32&gt;</code> là ma trận số thực 32 bit. Phần tử phải là số. Ma trận được tạo bởi một <a href="#vi-builtins">hàm của thư viện chạy</a>, và dữ liệu nằm trên CPU hoặc GPU, tùy bản dựng.</p>
+<table>
+  <tr><th>Biểu thức</th><th>Kết quả</th><th>Tiêu thụ toán hạng?</th></tr>
+  <tr><td><code>a @ b</code></td><td>Tích ma trận</td><td><strong>Có</strong>, cả hai</td></tr>
+  <tr><td><code>a + b</code>, <code>a - b</code></td><td>Tổng hoặc hiệu từng phần tử</td><td>Không</td></tr>
+  <tr><td><code>m * k</code>, <code>k * m</code>, <code>m / k</code></td><td>Nhân hoặc chia với số <code>k</code></td><td>Không</td></tr>
+  <tr><td><code>-m</code></td><td>Đổi dấu</td><td>Không</td></tr>
+  <tr><td><code>a == b</code>, <code>a != b</code></td><td>Bằng nhau nếu cùng kích thước và mọi phần tử bằng nhau</td><td>Không</td></tr>
+  <tr><td><code>copy(m)</code></td><td>Một bản sao mới</td><td>Không</td></tr>
+</table>
+<p><code>m * m</code> (hãy dùng <code>@</code>), <code>m + 1.0</code>, và <code>@</code> giữa hai ma trận khác kiểu phần tử là lỗi biên dịch. Nhân hai ma trận không khớp kích thước là lỗi lúc chạy: <code>matrix shapes don't match for '@': 2x3 @ 2x3</code>.</p>
+<h3>Ma trận có kích thước</h3>
+<pre><code>def project(matrix&lt;float, 2, 3&gt; a, matrix&lt;float, 3, 4&gt; b) -> matrix&lt;float, 2, 4&gt; {
+    return a @ b;
+}
+matrix&lt;float, 2, 3&gt; a = random_matrix(2, 3);   <span class="c"># kích thước kiểm tra lúc chạy</span>
+matrix&lt;float&gt; loose = copy(a);                 <span class="c"># có thể bỏ kích thước …</span>
+matrix&lt;float, 2, 3&gt; back = loose;              <span class="c"># … và kiểm tra lại</span></code></pre>
+<p>Kích thước là tùy chọn, ghi số hàng trước, số cột sau. Gán ma trận chưa rõ kích thước vào kiểu có kích thước sẽ kiểm tra lúc chạy. Sai kích thước mà trình biên dịch thấy được sẽ báo lỗi lúc biên dịch.</p>
+
+<h2 id="vi-consume">Đọc hủy (destructive reads)</h2>
+<p>Đây là quy tắc cốt lõi của MemoLang. Một số phép toán <em>tiêu thụ</em> biến ma trận. Phép toán đó nhận quyền sở hữu bộ nhớ của ma trận, nên bộ nhớ có thể được giải phóng hoặc dùng lại ngay. Biến đã bị tiêu thụ không thể đọc lại cho tới khi được gán giá trị mới.</p>
+<p>Biến ma trận bị tiêu thụ khi nó:</p>
+<ul>
+  <li>là toán hạng của <code>@</code>: <code>a @ b</code> tiêu thụ cả <code>a</code> và <code>b</code>;</li>
+  <li>được truyền làm đối số cho lời gọi hàm, khi đó quyền sở hữu chuyển sang hàm;</li>
+  <li>được chuyển sang biến khác: <code>matrix&lt;float&gt; b = a;</code> hoặc <code>b = a;</code>;</li>
+  <li>được trả về: <code>return a;</code>.</li>
+</ul>
+<p><code>m * 2.0</code>, <code>-m</code>, <code>m + n</code>, <code>m == n</code>, <code>copy(m)</code> và <code>print</code> chỉ đọc ma trận, không tiêu thụ nó.</p>
+<pre><code>def ok(matrix&lt;float&gt; m, matrix&lt;float&gt; v) -> matrix&lt;float&gt; {
+    matrix&lt;float&gt; once = copy(m) @ v;   <span class="c"># copy(m) giữ m lại</span>
+    return m @ once;
+}
+
+def wrong(matrix&lt;float&gt; a, matrix&lt;float&gt; b) -> matrix&lt;float&gt; {
+    matrix&lt;float&gt; c = a @ b;
+    return a @ c;     <span class="c"># lỗi: use of consumed matrix 'a'</span>
+}</code></pre>
+<ul>
+  <li><code>a @ a</code> là lỗi, vì toán hạng đầu đã tiêu thụ <code>a</code>. Hãy viết <code>copy(a) @ a</code>.</li>
+  <li><strong>Gán lại làm biến dùng được trở lại:</strong> <code>a = a @ b;</code> hợp lệ, vì sau đó <code>a</code> giữ kết quả mới.</li>
+  <li><strong>Rẽ nhánh:</strong> ma trận bị tiêu thụ ở chỉ một nhánh của <code>if</code> sẽ ở trạng thái <em>có thể đã bị tiêu thụ</em> sau đó, và dùng nó là lỗi.</li>
+  <li><strong>Vòng lặp:</strong> ma trận bị tiêu thụ trong thân vòng lặp sẽ bị phát hiện ở vòng sau. Trong vòng lặp, hãy viết <code>v = copy(m) @ v;</code>.</li>
+  <li><strong>Giá trị tạm:</strong> kết quả của <code>@</code>, của lời gọi hàm và của <code>copy()</code> luôn bị tiêu thụ bởi phép toán dùng nó.</li>
+  <li><strong>Con trỏ tắt cơ chế này:</strong> nếu địa chỉ của biến ma trận từng bị lấy (<code>&amp;m</code>), biến đó không bao giờ bị tiêu thụ. Thay vào đó, nó được giải phóng khi ra khỏi phạm vi.</li>
+  <li><strong>Biến tĩnh:</strong> ma trận <code>static</code> không bao giờ bị tiêu thụ.</li>
+</ul>
+<p>Trong trang chạy thử, <strong>Run</strong> dùng cơ chế đọc hủy. <strong>Compare</strong> chạy thêm chế độ cơ sở, trong đó mọi ma trận tồn tại tới cuối phạm vi, rồi báo chênh lệch về bộ nhớ.</p>
+
+<h2 id="vi-pointers">Con trỏ</h2>
+<pre><code>def bump(int* p) {
+    *p += 1;
+}
+
+int x = 1;
+int* p = &amp;x;          <span class="c"># địa chỉ của x</span>
+bump(p);              <span class="c"># x bây giờ là 2</span>
+int** pp = &amp;p;
+**pp = 42;            <span class="c"># x bây giờ là 42</span>
+int* q = none;        <span class="c"># con trỏ rỗng; giống nullptr</span>
+if q is none { … }</code></pre>
+<p>Kiểu con trỏ là <code>T*</code>, và <code>&amp;x</code> lấy địa chỉ của biến. <code>*p</code> đọc hoặc gán qua con trỏ; <code>(*p)++</code> và <code>++*p</code> cũng dùng được.</p>
+<ul>
+  <li><strong>Con trỏ rỗng:</strong> con trỏ khai báo không có giá trị là <code>none</code>. Kiểm tra bằng <code>p is none</code>, <code>p is not none</code>, <code>==</code> hoặc <code>!=</code>.</li>
+  <li><strong>Những điều không làm được:</strong>
+    <ul>
+      <li>lấy địa chỉ của biểu thức (<code>&amp;3</code>) hoặc của <code>const</code>;</li>
+      <li>dùng <code>void*</code>;</li>
+      <li>tính toán trên con trỏ hoặc so sánh thứ tự con trỏ bằng <code>&lt;</code>;</li>
+      <li>ép kiểu con trỏ sang số nguyên.</li>
+    </ul>
+  </li>
+  <li><strong>Không để lọt biến cục bộ:</strong> hàm không được trả về địa chỉ của biến cục bộ hay tham số của nó, và không được lưu địa chỉ đó vào biến toàn cục. Việc kiểm tra theo dõi địa chỉ qua các biến con trỏ khác, qua các nhánh và các vòng lặp. Được phép trả về địa chỉ của biến toàn cục và biến cục bộ <code>static</code>.</li>
+</ul>
+
+<h2 id="vi-exceptions">Ngoại lệ</h2>
+<pre><code>def check(int x) -> int {
+    if x &lt; 0 { throw f"negative: {x}"; }
+    return x * 2;
+}
+
+try {
+    check(-1);
+} catch e {             <span class="c"># e là thông điệp, kiểu str</span>
+    print(e);
+}
+
+try { risky(); } catch { break; }   <span class="c"># tên biến là tùy chọn</span></code></pre>
+<ul>
+  <li><code>throw</code> nhận một thông điệp kiểu <code>str</code>. <code>throw 5;</code> là lỗi.</li>
+  <li><code>catch</code> bắt mọi ngoại lệ ném ra trong khối <code>try</code> của nó, kể cả từ các hàm được gọi trong đó. Khối <code>catch</code> có thể ném tiếp.</li>
+  <li>Ma trận mà các hàm bị thoát ra đang giữ sẽ được giải phóng khi ngoại lệ đi qua.</li>
+  <li>Ngoại lệ không được bắt sẽ dừng chương trình với thông báo <code>uncaught exception: &lt;thông điệp&gt;</code>.</li>
+</ul>
+
+<h2 id="vi-builtins">Hàm dựng sẵn</h2>
+<table>
+  <tr><th>Hàm</th><th>Ý nghĩa</th></tr>
+  <tr><td><code>print(x)</code></td><td>In một <code>str</code>, số nguyên, số thực hoặc <code>bool</code> rồi xuống dòng, định dạng như trong f-string. Nhận đúng một đối số; dùng f-string để in nhiều giá trị.</td></tr>
+  <tr><td><code>copy(m)</code></td><td>Trả về bản sao của <code>m</code> mà không tiêu thụ nó.</td></tr>
+  <tr><td><code>range(…)</code></td><td>Chỉ dùng sau <code>for x in</code> hoặc <code>x in</code>. Xem <a href="#vi-control">for</a>.</td></tr>
+  <tr><td><code>sizeof(T)</code></td><td>Kích thước của kiểu <code>T</code>, tính bằng byte.</td></tr>
+</table>
+<h3>Hàm của thư viện chạy</h3>
+<p>Thư viện ma trận cung cấp bốn hàm. Khai báo chúng bằng <code>extern def</code> trước khi dùng. Kiểu phần tử lấy theo kiểu trả về bạn khai báo, ví dụ <code>matrix&lt;float&gt;</code> hoặc <code>matrix&lt;f32&gt;</code>.</p>
+<pre><code>extern def random_matrix(int rows, int cols) -> matrix&lt;float&gt;;   <span class="c"># phần tử ngẫu nhiên</span>
+extern def zeros_matrix(int rows, int cols) -> matrix&lt;float&gt;;    <span class="c"># toàn số 0</span>
+extern def identity_matrix(int n) -> matrix&lt;float&gt;;              <span class="c"># ma trận đơn vị n×n</span>
+extern def matrix_sum(matrix&lt;float&gt; m) -> float;                 <span class="c"># tổng mọi phần tử</span></code></pre>
+<p>Vì <code>matrix_sum</code> nhận đối số như mọi lời gọi hàm khác, nó tiêu thụ đối số. Hãy viết <code>matrix_sum(copy(m))</code> để giữ <code>m</code>. Khai báo <code>extern</code> với tên khác vẫn qua được kiểm tra kiểu, nhưng sẽ lỗi khi được gọi.</p>
+
+<h2 id="vi-macros">Macro</h2>
+<pre><code>macro square(x) { (x) * (x) }       <span class="c"># dạng hàm</span>
+macro limit { 100 }                 <span class="c"># dạng hằng</span>
+macro swap(a, b) { int tmp = a; a = b; b = tmp; }
+
+int n = square!(3);                 <span class="c"># 9</span>
+int k = square!(square!(2));        <span class="c"># 16</span>
+int m = limit!;                     <span class="c"># 100</span>
+swap!(p, q);                        <span class="c"># dùng được cho cả câu lệnh</span></code></pre>
+<ul>
+  <li>Macro phải được định nghĩa ở cấp cao nhất, trước khi dùng. Cách dùng: <code>tên!</code> hoặc <code>tên!(đối_số)</code>.</li>
+  <li><strong>Thay thế theo văn bản:</strong>
+    <ul>
+      <li>Đối số dùng hai lần sẽ được tính hai lần.</li>
+      <li>Đối số gồm nhiều token được thay vào kèm ngoặc tròn, nên <code>sq!(2 + 1)</code> cho 9 kể cả với <code>macro sq(x) { x * x }</code>.</li>
+      <li>Hãy tự đặt ngoặc cho thân macro nếu macro được dùng trong biểu thức lớn hơn.</li>
+    </ul>
+  </li>
+  <li><strong>Đối số và lồng nhau:</strong> đối số được mở rộng trước khi thay vào. Có thể truyền tên macro làm đối số: <code>macro twice(f, v) { f!(f!(v)) }</code>.</li>
+  <li><strong>Các lỗi:</strong> định nghĩa một macro hai lần, macro mở rộng thành chính nó (trực tiếp hoặc qua macro khác), và sai số lượng đối số.</li>
+</ul>
+
+<h2 id="vi-imports">Nhập tệp</h2>
+<pre><code>import "lib/geometry.memo";   <span class="c"># đường dẫn, tương đối với tệp này</span>
+import counter;               <span class="c"># counter.memo cùng thư mục với tệp này</span></code></pre>
+<ul>
+  <li>Lệnh nhập đưa vào các hàm, khai báo extern, biến toàn cục và mã cấp cao nhất của tệp kia.</li>
+  <li>Một tệp được nhập nhiều lần, trực tiếp hoặc qua tệp khác, chỉ được gộp một lần.</li>
+  <li>Mã cấp cao nhất của các tệp được nhập chạy trước, theo thứ tự nhập, rồi tới mã của tệp này.</li>
+  <li>Nhập vòng tròn là lỗi.</li>
+  <li>Trang chạy thử chỉ chạy một tệp, nên lệnh nhập chỉ dùng được với trình biên dịch dòng lệnh.</li>
+</ul>
+
+<h2 id="vi-keywords">Từ dành riêng</h2>
+<p><strong>Từ khóa:</strong> <code>and as break case catch const def else extern false for if import in is macro none not nullptr or return sizeof static throw true try while</code></p>
+<p><strong>Tên kiểu:</strong> <code>int i8 i16 i32 i64 u8 u16 u32 u64 byte float f32 f64 bool str void matrix</code></p>
+<p>Cũng được dành riêng nhưng chưa có ý nghĩa: <code>pointer</code>. Không thể dùng từ khóa hay tên kiểu làm định danh.</p>
+</div>
 </main>
 </div>
+
+<script>
+  // EN/VN toggle. Both languages share section ids, except that the
+  // Vietnamese ones start with "vi-", so switching keeps the reader's place.
+  (function () {
+    var root = document.documentElement;
+    var titles = { en: "MemoLang Manual", vi: "Hướng dẫn MemoLang" };
+    function sync() {
+      var lang = root.dataset.lang;
+      document.title = titles[lang];
+      document.querySelectorAll("[data-set-lang]").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.dataset.setLang === lang));
+      });
+    }
+    function setLang(lang) {
+      if (lang === root.dataset.lang) return;
+      // The heading nearest the top of the screen, to scroll back to.
+      var current = null;
+      document.querySelectorAll('[data-l="' + root.dataset.lang + '"] h2[id]').forEach(function (h) {
+        if (h.getBoundingClientRect().top <= 80) current = h.id;
+      });
+      root.dataset.lang = lang;
+      root.lang = lang;
+      try { localStorage.setItem("memolang-lang", lang); } catch (e) {}
+      sync();
+      if (current) {
+        var base = current.replace(/^vi-/, "");
+        var target = document.getElementById(lang === "vi" ? "vi-" + base : base);
+        if (target) { target.scrollIntoView(); history.replaceState(null, "", "#" + target.id); }
+      }
+    }
+    document.querySelectorAll("[data-set-lang]").forEach(function (b) {
+      b.addEventListener("click", function () { setLang(b.dataset.setLang); });
+    });
+    // A link to a section in the other language switches to it.
+    var hash = location.hash.slice(1);
+    if (hash) {
+      var wantVi = hash.indexOf("vi-") === 0;
+      if (wantVi !== (root.dataset.lang === "vi") && document.getElementById(hash)) {
+        root.dataset.lang = wantVi ? "vi" : "en";
+        root.lang = root.dataset.lang;
+      }
+      var el = document.getElementById(hash);
+      if (el) el.scrollIntoView();
+    }
+    sync();
+  })();
+</script>
 </body>
 </html>
