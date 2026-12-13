@@ -49,6 +49,8 @@
   .brand { font-weight: 650; letter-spacing: -.01em; font-size: 16px; }
   .brand span { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
   .spacer { flex: 1; }
+  .manual-link { color: var(--muted); font-size: 13px; text-decoration: none; }
+  .manual-link:hover { color: var(--text); text-decoration: underline; }
 
   .modes { display: flex; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
   .modes button {
@@ -130,6 +132,7 @@
 <div class="wrap" id="app">
   <header>
     <div class="brand">MemoLang<span id="version"></span></div>
+    <a class="manual-link" href="/manual" target="_blank" rel="noopener" title="Language syntax and rules">Manual</a>
     <div class="spacer"></div>
     <div class="modes" id="devices" role="group" aria-label="Device">
       <button data-runtime="cpu" aria-pressed="true" title="Matrix operations on the CPU">CPU</button>

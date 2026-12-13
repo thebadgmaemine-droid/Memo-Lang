@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MemoLang Manual</title>
+<style>
+  :root {
+    --bg: #f6f6f4;
+    --panel: #ffffff;
+    --border: #e3e3df;
+    --text: #1c1c1a;
+    --muted: #6f6f69;
+    --accent: #2f6fed;
+    --ok: #1f8a4c;
+    --err: #d23c3c;
+    --code-bg: #f0f0ec;
+    --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121212;
+      --panel: #1a1a1a;
+      --border: #2a2a2a;
+      --text: #e6e6e3;
+      --muted: #9a9a94;
+      --accent: #5b8cff;
+      --ok: #4cc27f;
+      --err: #ff6b6b;
+      --code-bg: #202020;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: 16px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); }
+  .layout { display: grid; grid-template-columns: 220px minmax(0, 760px); gap: 40px; max-width: 1060px; margin: 0 auto; padding: 32px 20px 80px; }
+  nav { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; font-size: 13px; }
+  nav .brand { font-weight: 650; font-size: 16px; margin-bottom: 4px; }
+  nav .back { display: inline-block; margin-bottom: 16px; color: var(--accent); text-decoration: none; }
+  nav .back:hover { text-decoration: underline; }
+  nav ol { list-style: none; margin: 0; padding: 0; }
+  nav li a { display: block; padding: 3px 8px; border-radius: 6px; color: var(--muted); text-decoration: none; }
+  nav li a:hover { color: var(--text); background: var(--panel); }
+  main { min-width: 0; }
+  h1 { font-size: 28px; letter-spacing: -.02em; margin: 0 0 4px; }
+  .lede { color: var(--muted); margin: 0 0 32px; }
+  h2 { font-size: 20px; letter-spacing: -.01em; margin: 48px 0 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+  h3 { font-size: 15px; margin: 24px 0 8px; }
+  p, ul, ol { margin: 0 0 12px; }
+  ul { padding-left: 22px; }
+  li { margin: 2px 0; }
+  a { color: var(--accent); }
+  code { font: 13px var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { font: 13px/1.55 var(--mono); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow-x: auto; margin: 0 0 14px; }
+  pre code { background: none; padding: 0; }
+  .c { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-weight: 600; font-size: 13px; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+  .note { border-left: 3px solid var(--accent); background: var(--panel); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 0 0 14px; }
+  .note.err { border-left-color: var(--err); }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; gap: 16px; }
+    nav { position: static; max-height: none; }
+    nav ol { columns: 2; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="Contents">
+  <div class="brand">MemoLang</div>
+  <a class="back" href="/">← Back to the playground</a>
+  <ol>
+    <li><a href="#overview">Overview</a></li>
+    <li><a href="#structure">Program structure</a></li>
+    <li><a href="#lexical">Comments and literals</a></li>
+    <li><a href="#types">Types</a></li>
+    <li><a href="#variables">Variables and constants</a></li>
+    <li><a href="#operators">Operators</a></li>
+    <li><a href="#control">Control flow</a></li>
+    <li><a href="#functions">Functions</a></li>
+    <li><a href="#strings">Strings and f-strings</a></li>
+    <li><a href="#matrices">Matrices</a></li>
+    <li><a href="#consume">Destructive reads</a></li>
+    <li><a href="#pointers">Pointers</a></li>
+    <li><a href="#exceptions">Exceptions</a></li>
+    <li><a href="#builtins">Built-in functions</a></li>
+    <li><a href="#macros">Macros</a></li>
+    <li><a href="#imports">Imports</a></li>
+    <li><a href="#keywords">Reserved words</a></li>
+  </ol>
+</nav>
+
+<main>
+<h1>MemoLang language manual</h1>
+<p class="lede">Syntax and rules of MemoLang 0.1: a small, statically typed language with first-class matrices whose memory is freed as soon as a value is consumed.</p>
+
+<h2 id="overview">Overview</h2>
+<pre><code><span class="c"># Sum of a 3×3 identity matrix times a random one.</span>
+extern def identity_matrix(int n) -> matrix&lt;float&gt;;
+extern def random_matrix(int rows, int cols) -> matrix&lt;float&gt;;
+extern def matrix_sum(matrix&lt;float&gt; m) -> float;
+
+def main() -> float {
+    matrix&lt;float&gt; r = random_matrix(3, 3);
+    float total = matrix_sum(copy(r));
+    print(f"total = {total:.3f}");
+    return matrix_sum(identity_matrix(3) @ r);   <span class="c"># r is consumed here</span>
+}</code></pre>
+<ul>
+  <li>Blocks use braces <code>{ }</code>; statements end with <code>;</code>. Indentation doesn't matter.</li>
+  <li>Conditions don't need parentheses: <code>if x &gt; 0 { … }</code>.</li>
+  <li>Every value has a type that is checked before the program runs.</li>
+  <li>The compiler tracks which matrices have been <a href="#consume">consumed</a>, and rejects code that uses one afterwards.</li>
+</ul>
+
+<h2 id="structure">Program structure</h2>
+<p>A file is a list of top-level statements: function definitions, <code>extern</code> declarations, global variables, macros, imports and ordinary statements.</p>
+<ul>
+  <li>Running a program runs the top-level statements in order, and then calls <code>main()</code>. A program without <code>main()</code> is a run-time error.</li>
+  <li>The value <code>main()</code> returns is printed as <code>main() returned …</code>. <code>main</code> may return any type, or nothing.</li>
+  <li>Functions can be called before their definition in the file.</li>
+  <li><code>return</code> outside a function is an error.</li>
+</ul>
+<pre><code>int count = 0;                <span class="c"># global</span>
+print("set-up runs first");   <span class="c"># top-level code runs before main()</span>
+
+def main() -> int {
+    count++;
+    return count;
+}</code></pre>
+
+<h2 id="lexical">Comments and literals</h2>
+<h3>Comments</h3>
+<pre><code><span class="c"># A line comment.</span>
+<span class="c">/* A block comment.
+   Block comments don't nest. */</span></code></pre>
+<p><code>//</code> is <strong>not</strong> a comment: it is the floor-division operator.</p>
+
+<h3>Identifiers</h3>
+<p>Letters, digits and <code>_</code>, not starting with a digit. Identifiers are case-sensitive. <a href="#keywords">Keywords and type names</a> can't be used as names.</p>
+
+<h3>Numbers</h3>
+<table>
+  <tr><th>Form</th><th>Examples</th><th>Type</th></tr>
+  <tr><td>Decimal integer</td><td><code>42</code>, <code>0</code></td><td><code>int</code>; past the <code>int</code> range, up to 2<sup>64</sup>−1, <code>u64</code></td></tr>
+  <tr><td>Hexadecimal and binary</td><td><code>0xFF</code>, <code>0b101</code></td><td>Same as decimal</td></tr>
+  <tr><td>Floating point</td><td><code>2.5</code>, <code>.5</code>, <code>1e3</code>, <code>6.02e-23</code></td><td><code>float</code></td></tr>
+  <tr><td><code>f</code> suffix</td><td><code>1.5f</code></td><td><code>f32</code></td></tr>
+</table>
+<p>A literal too large for <code>u64</code>, or a float literal out of range such as <code>1e999</code>, is an error. A number followed directly by letters, such as <code>12abc</code>, is an error.</p>
+
+<h3>Other literals</h3>
+<ul>
+  <li><code>true</code>, <code>false</code>: values of type <code>bool</code>.</li>
+  <li><code>"text"</code>: a <code>str</code>. See <a href="#strings">Strings</a>.</li>
+  <li><code>f"x = {x}"</code>: an interpolated string.</li>
+  <li><code>none</code> or <code>nullptr</code>: the null pointer. The two spellings mean the same thing.</li>
+</ul>
+
+<h2 id="types">Types</h2>
+<table>
+  <tr><th>Type</th><th>Meaning</th><th>Size</th></tr>
+  <tr><td><code>int</code> (= <code>i64</code>)</td><td>Signed 64-bit integer</td><td>8</td></tr>
+  <tr><td><code>i8</code> <code>i16</code> <code>i32</code></td><td>Signed integers</td><td>1, 2, 4</td></tr>
+  <tr><td><code>byte</code> (= <code>u8</code>)</td><td>Unsigned 8-bit integer</td><td>1</td></tr>
+  <tr><td><code>u16</code> <code>u32</code> <code>u64</code></td><td>Unsigned integers</td><td>2, 4, 8</td></tr>
+  <tr><td><code>float</code> (= <code>f64</code>)</td><td>64-bit floating point</td><td>8</td></tr>
+  <tr><td><code>f32</code></td><td>32-bit floating point</td><td>4</td></tr>
+  <tr><td><code>bool</code></td><td><code>true</code> or <code>false</code></td><td>1</td></tr>
+  <tr><td><code>str</code></td><td>Text</td><td>8</td></tr>
+  <tr><td><code>matrix&lt;T&gt;</code>, <code>matrix&lt;T, R, C&gt;</code></td><td>A matrix of numbers. See <a href="#matrices">Matrices</a></td><td>8</td></tr>
+  <tr><td><code>T*</code>, <code>T**</code>, …</td><td>Pointer to <code>T</code>. See <a href="#pointers">Pointers</a></td><td>8</td></tr>
+  <tr><td><code>void</code></td><td>No value. Only for return types</td><td>—</td></tr>
+</table>
+<p><code>sizeof(T)</code> gives the size in bytes, as in the table. <code>sizeof(void)</code> is an error.</p>
+
+<h3>Conversions</h3>
+<ul>
+  <li><strong>Implicit:</strong>
+    <ul>
+      <li>Any integer converts to a float: <code>float f = 1;</code></li>
+      <li>Integer types convert to each other.</li>
+      <li>A float does <em>not</em> convert to an integer. <code>int i = 2.5;</code> is an error.</li>
+    </ul>
+  </li>
+  <li><strong>Explicit casts:</strong> <code>x as T</code>, or the call style <code>T(x)</code>:
+    <ul>
+      <li>Float to integer truncates toward zero: <code>3.9 as int</code> is <code>3</code>.</li>
+      <li>Narrowing an integer wraps around: <code>300 as byte</code> is <code>44</code>.</li>
+      <li>Casts to or from <code>str</code> or pointers are errors.</li>
+    </ul>
+  </li>
+  <li><strong>Constants must fit:</strong> storing, passing or returning an integer constant that doesn't fit the target type is an error, for example <code>u8 x = 256;</code> or <code>u32 y = -1;</code>. Use <code>as</code> if you want the wrap.</li>
+  <li><strong>Arithmetic wraps:</strong> arithmetic on a variable wraps around at run time. For example, a <code>u8</code> holding 255 plus 1 is 0. Unsigned types compare, divide and shift as unsigned.</li>
+</ul>
+
+<h2 id="variables">Variables and constants</h2>
+<pre><code>int x = 3;
+float y;                      <span class="c"># no initial value: zero / "" / false / none</span>
+const limit = 10;             <span class="c"># type inferred from the value</span>
+const float ratio = 0.5;
+static int calls = 0;         <span class="c"># see below</span></code></pre>
+<p>A declaration is <code>[static] [const] [type] name [= value];</code>.</p>
+<ul>
+  <li>A declaration without a type, such as <code>const limit = 10;</code>, takes its type from the value.</li>
+  <li>A variable declared without a value starts at zero: <code>0</code>, <code>""</code>, <code>false</code> or <code>none</code>.</li>
+  <li><code>const</code> variables can't be assigned to, incremented, or have their address taken.</li>
+  <li><strong>Scope:</strong> variables are block-scoped. An inner block may declare a new variable with the same name as an outer one (shadowing). Declaring the same name twice in one block is an error.</li>
+  <li><strong>Globals:</strong> a variable declared at the top level is global and visible in every function.</li>
+  <li><strong>Static locals:</strong> a <code>static</code> variable inside a function is shared by every call. It is initialised the first time its declaration runs, and lives until the program ends.</li>
+</ul>
+<pre><code>def counter() -> int {
+    static int calls = 0;
+    calls++;
+    return calls;             <span class="c"># 1, 2, 3, … on successive calls</span>
+}</code></pre>
+<h3>Assignment</h3>
+<p>The assignment operators are <code>=</code>, <code>+=</code>, <code>-=</code>, <code>*=</code>, <code>/=</code> and <code>%=</code>.</p>
+<ul>
+  <li>An assignment is a statement, not an expression.</li>
+  <li>Because <code>/</code> always gives a float, <code>n /= 2</code> on an <code>int</code> is an error. Use <code>n = n // 2</code>.</li>
+  <li><code>++</code> and <code>--</code> work as prefix or postfix, on a variable or <code>*pointer</code>: <code>x++</code> gives the old value and <code>++x</code> the new one.</li>
+</ul>
+
+<h2 id="operators">Operators</h2>
+<p>Lowest precedence first. Binary operators at the same level are left-associative, except <code>**</code>.</p>
+<table>
+  <tr><th>Level</th><th>Operators</th><th>Notes</th></tr>
+  <tr><td>1</td><td><code>or</code></td><td>Short-circuit; <code>bool</code> operands</td></tr>
+  <tr><td>2</td><td><code>and</code></td><td>Short-circuit; <code>bool</code> operands</td></tr>
+  <tr><td>3</td><td><code>not</code></td><td><code>not a == b</code> means <code>not (a == b)</code></td></tr>
+  <tr><td>4</td><td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code> <code>in</code> <code>not in</code> <code>is</code> <code>is not</code></td><td>Comparisons</td></tr>
+  <tr><td>5</td><td><code>|</code></td><td rowspan="4">Integer operands only</td></tr>
+  <tr><td>6</td><td><code>^</code></td></tr>
+  <tr><td>7</td><td><code>&amp;</code></td></tr>
+  <tr><td>8</td><td><code>&lt;&lt;</code> <code>&gt;&gt;</code></td></tr>
+  <tr><td>9</td><td><code>+</code> <code>-</code></td><td><code>+</code> also joins strings</td></tr>
+  <tr><td>10</td><td><code>*</code> <code>/</code> <code>//</code> <code>%</code> <code>@</code></td><td><code>@</code> is matrix multiplication</td></tr>
+  <tr><td>11</td><td>unary <code>-</code> <code>+</code> <code>~</code> <code>++</code> <code>--</code></td><td><code>~</code> is bitwise not</td></tr>
+  <tr><td>12</td><td><code>**</code></td><td>Right-associative: <code>2 ** 3 ** 2</code> is 512. Binds tighter than unary minus: <code>-2 ** 2</code> is −4</td></tr>
+  <tr><td>13</td><td><code>*p</code> <code>&amp;x</code></td><td>Dereference, address-of</td></tr>
+  <tr><td>14</td><td><code>f(…)</code> <code>x as T</code> <code>x++</code> <code>x--</code></td><td>Postfix</td></tr>
+</table>
+<h3>Arithmetic rules</h3>
+<ul>
+  <li><code>/</code> always gives a <code>float</code>: <code>7 / 2</code> is <code>3.5</code>.</li>
+  <li><code>//</code> is floor division and keeps integers: <code>7 // 2</code> is <code>3</code>, and <code>-7 // 2</code> is <code>-4</code>, rounding toward minus infinity.</li>
+  <li><code>%</code> agrees with <code>//</code>, so the result has the sign of the divisor: <code>-7 % 2</code> is <code>1</code>. It also works on floats: <code>7.5 % 2</code> is <code>1.5</code>.</li>
+  <li>Integer division or modulo by zero is a run-time error.</li>
+  <li>Mixing an integer and a float gives a float.</li>
+  <li>Logical negation is <code>not</code>. <code>!x</code> is an error, because <code>!</code> only appears in <a href="#macros">macro</a> uses.</li>
+  <li><code>and</code>, <code>or</code>, <code>not</code>, and the conditions of <code>if</code> and <code>while</code>, need <code>bool</code> values. There is no truthiness: <code>if 1 { }</code> is an error.</li>
+  <li>Numbers compare with numbers, and strings compare with strings (all six comparisons).</li>
+  <li>For pointers, <code>==</code>, <code>!=</code>, <code>is</code> and <code>is not</code> work; <code>&lt;</code> and pointer arithmetic don't.</li>
+</ul>
+
+<h2 id="control">Control flow</h2>
+<h3>if / else</h3>
+<pre><code>if x &gt; 0 {
+    sign = 1;
+} else if x &lt; 0 {
+    sign = -1;
+} else {
+    sign = 0;
+}</code></pre>
+<p>Braces are always required. The condition must be a <code>bool</code>.</p>
+
+<h3>while</h3>
+<pre><code>while i &lt; 10 { i++; }
+while true {
+    if done() { break; }
+}</code></pre>
+<p><code>break</code> leaves the innermost loop. <code>break</code> outside a loop is an error. There is no <code>continue</code>.</p>
+
+<h3>for … in range</h3>
+<pre><code>for i in range(5) { … }             <span class="c"># 0, 1, 2, 3, 4</span>
+for i in range(2, 8) { … }          <span class="c"># 2 … 7</span>
+for i in range(10, 0, -3) { … }     <span class="c"># 10, 7, 4, 1</span></code></pre>
+<ul>
+  <li><code>for</code> only loops over <code>range(…)</code>, with the same arguments as Python's: end; start and end; or start, end and step.</li>
+  <li>The loop variable is new in each iteration. Assigning to it doesn't change the loop.</li>
+  <li><code>x in range(…)</code> and <code>x not in range(…)</code> test membership without looping: <code>4 in range(0, 10, 2)</code> is <code>true</code>.</li>
+  <li><code>range</code> can't be used anywhere else.</li>
+</ul>
+
+<h3>case</h3>
+<pre><code>case x {
+    0       { return "zero"; }
+    1, 2, 3 { return "small"; }
+    -1      { return "minus one"; }
+    else    { return "other"; }
+}</code></pre>
+<p>The arms are tried in order, and the first one with a matching value runs. There is no fall-through. Each arm lists one or more values separated by commas. The optional <code>else</code> arm must come last. <code>case</code> works on numbers, <code>bool</code> and <code>str</code>.</p>
+
+<h3>return</h3>
+<p><code>return value;</code>, or <code>return;</code> in a function that returns nothing. A function that returns a value must return one on every path: reaching the end of it without a <code>return</code> is a compile error. A <code>while true</code> loop with no <code>break</code> counts as never ending.</p>
+
+<h2 id="functions">Functions</h2>
+<pre><code>def area(float w, float h) -> float {
+    return w * h;
+}
+
+def greet(str name) {                <span class="c"># no "->": return type inferred</span>
+    print(f"hello, {name}");
+}
+
+extern def identity_matrix(int n) -> matrix&lt;float&gt;;   <span class="c"># provided by the runtime</span></code></pre>
+<ul>
+  <li>Parameters are written <code>type name</code>, separated by commas. Parameters have no default values.</li>
+  <li><strong>Named arguments:</strong> arguments can be passed by name, after any positional ones: <code>sub(b = 1, a = 10)</code>, <code>named(3, y = 4)</code>. Each parameter must be given exactly once.</li>
+  <li><strong>Inferred return types:</strong> without <code>-&gt; type</code>, the return type is inferred from the <code>return</code> statements.
+    <ul>
+      <li>When they disagree, the type widens: a <code>u8</code> and an <code>int</code> give <code>int</code>, and an <code>int</code> and a <code>float</code> give <code>float</code>.</li>
+      <li>Unrelated types, such as <code>int</code> and <code>str</code>, are an error.</li>
+      <li>No <code>return</code> with a value means <code>void</code>.</li>
+      <li>A recursive function needs an explicit return type.</li>
+    </ul>
+  </li>
+  <li>Functions can't be nested, used as values or redefined. The built-ins <code>copy</code>, <code>print</code> and <code>range</code> can't be redefined either.</li>
+  <li>Arguments are passed by value. Use a <a href="#pointers">pointer</a> to let a function change the caller's variable. Matrix arguments are <a href="#consume">moved</a>.</li>
+  <li>The value of a <code>void</code> call can't be used.</li>
+</ul>
+
+<h2 id="strings">Strings and f-strings</h2>
+<ul>
+  <li><strong>Strings:</strong>
+    <ul>
+      <li>A string literal sits on one line, in double quotes.</li>
+      <li>The escapes are <code>\n</code>, <code>\t</code>, <code>\r</code>, <code>\0</code>, <code>\\</code> and <code>\"</code>.</li>
+      <li><code>+</code> joins two strings, and <code>s += "x"</code> appends.</li>
+    </ul>
+  </li>
+  <li><strong>Interpolated strings:</strong> <code>f"…"</code> embeds expressions in braces:
+    <ul>
+      <li>Write <code>{{</code> and <code>}}</code> for literal braces.</li>
+      <li>An embedded expression can't contain quotes or braces.</li>
+      <li>Escapes work as in ordinary strings.</li>
+    </ul>
+  </li>
+</ul>
+<pre><code>int i = -42;
+float f = 2.5;
+f"{i}"              <span class="c"># "-42"</span>
+f"{f:.2f}"          <span class="c"># "2.50"   fixed number of decimals</span>
+f"{1.0 / 3.0:.3}"   <span class="c"># "0.333"</span>
+f"{true} {not true}" <span class="c"># "true false"</span>
+f"{{literal}} {{{i}}}"  <span class="c"># "{literal} {-42}"</span>
+f"{label(s, i + 1)}!"   <span class="c"># calls work inside braces</span></code></pre>
+<p>Each embedded value must be a number, <code>bool</code> or <code>str</code>. A matrix can't be formatted, but a number computed from one can, for example <code>f"{matrix_sum(copy(m))}"</code>.</p>
+
+<h2 id="matrices">Matrices</h2>
+<p><code>matrix&lt;float&gt;</code> is a matrix of 64-bit floats, and <code>matrix&lt;f32&gt;</code> a matrix of 32-bit floats. Elements must be numbers. A matrix is created by a <a href="#builtins">runtime function</a>, and its storage lives on the CPU or GPU, depending on the build.</p>
+<table>
+  <tr><th>Expression</th><th>Result</th><th>Consumes operands?</th></tr>
+  <tr><td><code>a @ b</code></td><td>Matrix product</td><td><strong>Yes</strong>, both</td></tr>
+  <tr><td><code>a + b</code>, <code>a - b</code></td><td>Element-wise sum or difference</td><td>No</td></tr>
+  <tr><td><code>m * k</code>, <code>k * m</code>, <code>m / k</code></td><td>Scaled by the number <code>k</code></td><td>No</td></tr>
+  <tr><td><code>-m</code></td><td>Negated</td><td>No</td></tr>
+  <tr><td><code>a == b</code>, <code>a != b</code></td><td>Equal if the shapes and every element match</td><td>No</td></tr>
+  <tr><td><code>copy(m)</code></td><td>A fresh copy</td><td>No</td></tr>
+</table>
+<p><code>m * m</code> (use <code>@</code>), <code>m + 1.0</code> and <code>@</code> on matrices with different element types are compile errors. Multiplying matrices whose shapes don't fit is a run-time error: <code>matrix shapes don't match for '@': 2x3 @ 2x3</code>.</p>
+<h3>Shaped matrices</h3>
+<pre><code>def project(matrix&lt;float, 2, 3&gt; a, matrix&lt;float, 3, 4&gt; b) -> matrix&lt;float, 2, 4&gt; {
+    return a @ b;
+}
+matrix&lt;float, 2, 3&gt; a = random_matrix(2, 3);   <span class="c"># shape checked at run time</span>
+matrix&lt;float&gt; loose = copy(a);                 <span class="c"># a shape can be dropped …</span>
+matrix&lt;float, 2, 3&gt; back = loose;              <span class="c"># … and checked again</span></code></pre>
+<p>A shape is optional and written as rows, then columns. Storing a matrix of unknown shape into a shaped type checks the shape at run time. A shape mismatch the compiler can see is reported at compile time.</p>
+
+<h2 id="consume">Destructive reads</h2>
+<p>This is the central rule of MemoLang. Some operations <em>consume</em> a matrix variable. That operation takes over the matrix's memory, which can then be freed or reused at once. A consumed variable can't be read again until it is given a new value.</p>
+<p>A matrix variable is consumed when it is:</p>
+<ul>
+  <li>an operand of <code>@</code>: <code>a @ b</code> consumes <code>a</code> and <code>b</code>;</li>
+  <li>passed as an argument to a function call, which moves ownership to the function;</li>
+  <li>moved into another variable: <code>matrix&lt;float&gt; b = a;</code> or <code>b = a;</code>;</li>
+  <li>returned: <code>return a;</code>.</li>
+</ul>
+<p><code>m * 2.0</code>, <code>-m</code>, <code>m + n</code>, <code>m == n</code>, <code>copy(m)</code> and <code>print</code> only read a matrix; they don't consume it.</p>
+<pre><code>def ok(matrix&lt;float&gt; m, matrix&lt;float&gt; v) -> matrix&lt;float&gt; {
+    matrix&lt;float&gt; once = copy(m) @ v;   <span class="c"># copy(m) keeps m alive</span>
+    return m @ once;
+}
+
+def wrong(matrix&lt;float&gt; a, matrix&lt;float&gt; b) -> matrix&lt;float&gt; {
+    matrix&lt;float&gt; c = a @ b;
+    return a @ c;     <span class="c"># error: use of consumed matrix 'a'</span>
+}</code></pre>
+<ul>
+  <li><code>a @ a</code> is an error, because the first operand consumes <code>a</code>. Write <code>copy(a) @ a</code>.</li>
+  <li><strong>Reassignment revives a variable:</strong> <code>a = a @ b;</code> is fine, because <code>a</code> holds the new result afterwards.</li>
+  <li><strong>Branches:</strong> a matrix consumed on only one branch of an <code>if</code> is <em>maybe consumed</em> afterwards, and using it is an error.</li>
+  <li><strong>Loops:</strong> a matrix consumed in a loop body is caught on the next iteration. Write <code>v = copy(m) @ v;</code> inside loops.</li>
+  <li><strong>Temporaries:</strong> the results of <code>@</code>, calls and <code>copy()</code> are always consumed by the operation that uses them.</li>
+  <li><strong>Pointers turn it off:</strong> if a matrix variable's address is ever taken (<code>&amp;m</code>), it is never consumed. It is freed when its scope ends instead.</li>
+  <li><strong>Statics:</strong> a <code>static</code> matrix is never consumed.</li>
+</ul>
+<p>In the playground, <strong>Run</strong> uses destructive reads. <strong>Compare</strong> also runs the program in baseline mode, where every matrix lives until its scope ends, and reports the difference in memory use.</p>
+
+<h2 id="pointers">Pointers</h2>
+<pre><code>def bump(int* p) {
+    *p += 1;
+}
+
+int x = 1;
+int* p = &amp;x;          <span class="c"># address of x</span>
+bump(p);              <span class="c"># x is now 2</span>
+int** pp = &amp;p;
+**pp = 42;            <span class="c"># x is now 42</span>
+int* q = none;        <span class="c"># null; same as nullptr</span>
+if q is none { … }</code></pre>
+<p>A pointer type is <code>T*</code>, and <code>&amp;x</code> takes a variable's address. <code>*p</code> reads or assigns through a pointer; <code>(*p)++</code> and <code>++*p</code> also work.</p>
+<ul>
+  <li><strong>Null pointers:</strong> a pointer declared without a value is <code>none</code>. Test it with <code>p is none</code>, <code>p is not none</code>, <code>==</code> or <code>!=</code>.</li>
+  <li><strong>What can't be done:</strong>
+    <ul>
+      <li>take the address of an expression (<code>&amp;3</code>) or of a <code>const</code>;</li>
+      <li>use <code>void*</code>;</li>
+      <li>do pointer arithmetic or order pointers with <code>&lt;</code>;</li>
+      <li>cast a pointer to an integer.</li>
+    </ul>
+  </li>
+  <li><strong>No escaping locals:</strong> a function may not return the address of one of its locals or parameters, or store it in a global. The check follows the address through other pointer variables, branches and loop iterations. Addresses of globals and <code>static</code> locals may be returned.</li>
+</ul>
+
+<h2 id="exceptions">Exceptions</h2>
+<pre><code>def check(int x) -> int {
+    if x &lt; 0 { throw f"negative: {x}"; }
+    return x * 2;
+}
+
+try {
+    check(-1);
+} catch e {             <span class="c"># e is the message, a str</span>
+    print(e);
+}
+
+try { risky(); } catch { break; }   <span class="c"># the name is optional</span></code></pre>
+<ul>
+  <li><code>throw</code> takes a <code>str</code> message. <code>throw 5;</code> is an error.</li>
+  <li><code>catch</code> catches every exception thrown in its <code>try</code> block, including those from functions it calls. A <code>catch</code> block may throw again.</li>
+  <li>Matrices held by the functions being left are freed as the exception passes through them.</li>
+  <li>An exception nothing catches stops the program with <code>uncaught exception: &lt;message&gt;</code>.</li>
+</ul>
+
+<h2 id="builtins">Built-in functions</h2>
+<table>
+  <tr><th>Function</th><th>Meaning</th></tr>
+  <tr><td><code>print(x)</code></td><td>Prints one <code>str</code>, integer, float or <code>bool</code> and a newline, formatted as in an f-string. It takes exactly one argument; use an f-string to print several values.</td></tr>
+  <tr><td><code>copy(m)</code></td><td>Returns a copy of <code>m</code> without consuming it.</td></tr>
+  <tr><td><code>range(…)</code></td><td>Only after <code>for x in</code> or <code>x in</code>. See <a href="#control">for</a>.</td></tr>
+  <tr><td><code>sizeof(T)</code></td><td>Size of type <code>T</code> in bytes.</td></tr>
+</table>
+<h3>Runtime functions</h3>
+<p>The matrix runtime provides four functions. Declare them with <code>extern def</code> before using them. The element type comes from the return type you declare, for example <code>matrix&lt;float&gt;</code> or <code>matrix&lt;f32&gt;</code>.</p>
+<pre><code>extern def random_matrix(int rows, int cols) -> matrix&lt;float&gt;;   <span class="c"># random elements</span>
+extern def zeros_matrix(int rows, int cols) -> matrix&lt;float&gt;;    <span class="c"># all zeros</span>
+extern def identity_matrix(int n) -> matrix&lt;float&gt;;              <span class="c"># n×n identity</span>
+extern def matrix_sum(matrix&lt;float&gt; m) -> float;                 <span class="c"># sum of all elements</span></code></pre>
+<p>Because <code>matrix_sum</code> takes its argument like any call, it consumes it. Write <code>matrix_sum(copy(m))</code> to keep <code>m</code>. An <code>extern</code> with any other name type-checks, but fails when it is called.</p>
+
+<h2 id="macros">Macros</h2>
+<pre><code>macro square(x) { (x) * (x) }       <span class="c"># function-like</span>
+macro limit { 100 }                 <span class="c"># object-like</span>
+macro swap(a, b) { int tmp = a; a = b; b = tmp; }
+
+int n = square!(3);                 <span class="c"># 9</span>
+int k = square!(square!(2));        <span class="c"># 16</span>
+int m = limit!;                     <span class="c"># 100</span>
+swap!(p, q);                        <span class="c"># statements work too</span></code></pre>
+<ul>
+  <li>A macro must be defined at the top level, before it is used. A use is written <code>name!</code> or <code>name!(args)</code>.</li>
+  <li><strong>Substitution is textual:</strong>
+    <ul>
+      <li>An argument used twice is evaluated twice.</li>
+      <li>An argument of more than one token is substituted in parentheses, so <code>sq!(2 + 1)</code> is 9 even for <code>macro sq(x) { x * x }</code>.</li>
+      <li>Parenthesise the body yourself if the macro is used inside a larger expression.</li>
+    </ul>
+  </li>
+  <li><strong>Arguments and nesting:</strong> arguments expand before they are substituted. A macro name can be passed as an argument: <code>macro twice(f, v) { f!(f!(v)) }</code>.</li>
+  <li><strong>Errors:</strong> defining a macro twice, a macro that expands into itself (directly or through others), and the wrong number of arguments.</li>
+</ul>
+
+<h2 id="imports">Imports</h2>
+<pre><code>import "lib/geometry.memo";   <span class="c"># a path, relative to this file</span>
+import counter;               <span class="c"># counter.memo next to this file</span></code></pre>
+<ul>
+  <li>An import brings in the other file's functions, externs, globals and top-level code.</li>
+  <li>A file imported more than once, directly or through other imports, is merged only once.</li>
+  <li>Imported files' top-level code runs first, in import order, then this file's.</li>
+  <li>Import cycles are an error.</li>
+  <li>The playground runs a single file, so imports only work with the command-line compiler.</li>
+</ul>
+
+<h2 id="keywords">Reserved words</h2>
+<p><strong>Keywords:</strong> <code>and as break case catch const def else extern false for if import in is macro none not nullptr or return sizeof static throw true try while</code></p>
+<p><strong>Type names:</strong> <code>int i8 i16 i32 i64 u8 u16 u32 u64 byte float f32 f64 bool str void matrix</code></p>
+<p>Also reserved, with no meaning yet: <code>pointer</code>. Neither keywords nor type names can be used as identifiers.</p>
+</main>
+</div>
+</body>
+</html>

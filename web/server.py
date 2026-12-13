@@ -17,6 +17,7 @@ switch picks one per run. Build the CUDA one with:
     cmake --build build-cuda
 
 Endpoints:
+    GET  /manual       the language manual (web/manual.html)
     GET  /api/version  {"runtimes": {"cpu": "<--version>", "gpu": ...}}
     POST /api/run      {"source", "mode", "runtime": "cpu" | "gpu"}
                        -> {"stdout", "stderr", "exit", "ms", "runtime"}
@@ -125,6 +126,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/", "/index.html"):
             self.send(200, (ROOT / "index.html").read_bytes(),
+                      "text/html; charset=utf-8")
+        elif self.path in ("/manual", "/manual.html"):
+            self.send(200, (ROOT / "manual.html").read_bytes(),
                       "text/html; charset=utf-8")
         elif self.path == "/api/version":
             # Public, so the page knows to ask for the password.
